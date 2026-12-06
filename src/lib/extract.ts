@@ -2,6 +2,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { Readability, isProbablyReaderable } from "@mozilla/readability";
 import { sanitizeArticleHtml } from "./sanitize";
 import { tidyArticleHtml } from "./tidy";
+import { prepareImages } from "./article-images";
 
 export type Extracted = {
   title: string;
@@ -383,7 +384,11 @@ function firstImage(doc: Document, baseUrl: string): string | null {
   const candidate = meta ?? doc.querySelector("article img")?.getAttribute("src");
   if (!candidate) return null;
   try {
-    return new URL(candidate, baseUrl).toString();
+    const resolved = new URL(candidate, baseUrl);
+    // The reader draws this as an <img src>, so only a plain web address will
+    // do (the fetch fallback's `safeImageUrl` applies the same rule).
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
+    return resolved.toString();
   } catch {
     return null;
   }
@@ -449,6 +454,11 @@ export function extractFromHtml(html: string, sourceUrl: string): Extracted {
   const siteName =
     doc.querySelector('meta[property="og:site_name"]')?.getAttribute("content") ??
     null;
+  // Before Readability, which deletes an <img> that has no src of its own and
+  // any <button> with what is inside it; and before the lead image is read, so
+  // its fallback (the first image in the article) is a real picture rather
+  // than an avatar. See lib/article-images.ts.
+  prepareImages(doc, finalUrl);
   const leadImage = firstImage(doc, finalUrl);
 
   const readerable = isProbablyReaderable(doc);

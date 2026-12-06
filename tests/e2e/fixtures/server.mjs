@@ -6,6 +6,9 @@
  * test's own Docker network, and behaves by the name it was called:
  *
  *   news.e2e.test           pages to save. Each path has a mode (below).
+ *                           /pictures/… is an article with pictures in the
+ *                           shapes that used to be lost, and /img/… the
+ *                           pictures themselves.
  *   forum.e2e.test          a forum behind a bot wall: every request gets a
  *                           Cloudflare-style 403.
  *   api.fetch.tinyfish.ai   a fake of TinyFish's Fetch API, answering in the
@@ -23,6 +26,7 @@
 import { createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
 import { readFileSync } from "node:fs";
+import { deflateSync, crc32 } from "node:zlib";
 
 const TINYFISH_HOST = "api.fetch.tinyfish.ai";
 const THREAD_PAGES = 3;
@@ -36,7 +40,7 @@ const THREAD_PAGES = 3;
  * The default comes from the first path segment, so a test picks the starting
  * behaviour by the URL it saves and changes it later through the control host.
  */
-const DEFAULT_MODE = { articles: "ok", flaky: "error", slow: "hold", walled: "wall" };
+const DEFAULT_MODE = { articles: "ok", flaky: "error", slow: "hold", walled: "wall", pictures: "pictures" };
 const modes = new Map();
 const held = new Map(); // path -> [() => void]
 const hits = []; // { host, method, path, apiKey?, urls? }
@@ -103,9 +107,114 @@ function sendArticle(res, path) {
   res.end(articleHtml(path));
 }
 
+// ── Pictures ─────────────────────────────────────────────────────────
+
+/** A real PNG of one flat colour, so the browser has something to decode. */
+function png(width, height, [r, g, b]) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body) >>> 0, body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8); // 8 bits a channel, RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, Buffer.from([r, g, b]))]);
+  const pixels = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/**
+ * /img/<anything>.png on news.e2e.test. The name decides the behaviour:
+ *   …missing…          404
+ *   …no-referrer…      403 if the request names the page it came from, the way
+ *                      a site that refuses hotlinking does
+ *   anything else      a picture, 320 wide if the name says 640 and so on
+ */
+function image(req, res, path) {
+  if (path.includes("missing")) {
+    res.writeHead(404, { "content-type": "text/plain" });
+    return void res.end("fixture: no such picture");
+  }
+  if (path.includes("no-referrer") && req.headers.referer) {
+    res.writeHead(403, { "content-type": "text/plain" });
+    return void res.end("fixture: this picture refuses to be shown on other sites");
+  }
+  const width = Number(path.match(/fit-(\d+)/)?.[1] ?? 600);
+  const colour = path.includes("hero") ? [38, 84, 124] : path.includes("avatar") ? [200, 60, 60] : [120, 150, 110];
+  res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+  res.end(png(Math.round(width / 10), Math.round(width / 16), colour));
+}
+
+/**
+ * An article whose pictures are in the shapes real sites use and the reader
+ * used to lose (see src/lib/article-images.ts): a hero in the page header, a
+ * <picture> whose <img> has no src, a figure's image inside a <button>, and
+ * an author avatar that is not a picture of anything.
+ *
+ * A path containing "broken-hero" names an og:image that does not exist.
+ */
+function pictureArticleHtml(path) {
+  const title = titleOf(path);
+  const hero = path.includes("broken-hero") ? "/img/hero-missing.png" : "/img/hero-no-referrer.png";
+  const p = [
+    `Marker sentence for ${path}.`,
+    "The tide mill at Low Fennick ground its last sack of barley in the year the railway came, and stood empty for most of the century that followed.",
+    "It works by holding the sea. A pond behind the building fills through a gate as the tide rises, the gate swings shut under the weight of the water when it turns, and the miller lets the pond out through the wheel.",
+    "That gives about five hours of milling in every twelve, at times of day that move on by fifty minutes with each tide, so a tide miller kept the hours of a fisherman and not those of a farmer.",
+    "The restoration began with the pond wall, which had been breached in three places, and took eleven summers because the work could only be done at low water on spring tides.",
+    "The wheel is new oak on the old iron shaft. The stones are the original French burrs, dressed by a millwright who had never cut a tide mill's stones before and has since cut four.",
+    "Everything in this account is invented for a test, including the mill, the village and the millwright.",
+  ].map((text) => `<p>${text}</p>`);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${title} | The Fennick Gazette</title>
+<meta property="og:site_name" content="The Fennick Gazette">
+<meta property="og:image" content="${hero}">
+</head>
+<body>
+<header><nav><a href="/">Home</a></nav>
+<div class="hero"><img src="${hero}" alt="The mill from the saltings"></div>
+</header>
+<main>
+<article>
+<h1>${title}</h1>
+<p class="byline"><img src="/img/avatar-rowan.png" width="32" height="32" alt="Rowan Ashdown"> By Rowan Ashdown</p>
+${p.slice(0, 3).join("\n")}
+<figure><picture>
+<source type="image/webp" srcset="/img/webp/fit-640/pond-wall.png 640w, /img/webp/fit-1400/pond-wall.png 1400w">
+<source srcset="/img/fit-640/pond-wall.png 640w, /img/fit-1400/pond-wall.png 1400w, /img/fit-2800/pond-wall.png 2800w">
+<img alt="The pond wall" width="700" height="394" role="presentation">
+</picture><figcaption>The pond wall after the second summer.</figcaption></figure>
+${p.slice(3, 5).join("\n")}
+<figure><button type="button" class="lightbox"><img src="/img/new-wheel.png" alt="The new wheel"></button><figcaption>New oak on the old shaft.</figcaption></figure>
+${p.slice(5).join("\n")}
+</article>
+</main>
+<footer><p>The Fennick Gazette is not a real newspaper.</p></footer>
+</body>
+</html>`;
+}
+
 function news(req, res, path) {
+  if (path.startsWith("/img/")) return image(req, res, path);
   const mode = modeOf(path);
   if (mode === "ok") return sendArticle(res, path);
+  if (mode === "pictures") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    return void res.end(pictureArticleHtml(path));
+  }
   if (mode === "wall") return wall(res);
   if (mode === "error") {
     res.writeHead(500, { "content-type": "text/plain" });
@@ -261,6 +370,7 @@ function handle(req, res) {
         method: req.method,
         path: url.pathname + url.search,
         apiKey: Boolean(req.headers["x-api-key"]) || undefined,
+        referer: req.headers.referer || undefined,
       });
     }
     try {

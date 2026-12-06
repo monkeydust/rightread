@@ -64,6 +64,7 @@ browser is given the matching cookie.
 | `stale-reader.spec.mjs` | **The 2026-11-13 fault.** A failed reader page that the worker cached shows the article once the item is fixed: opened fresh, and opened by tapping the row. A reader left open while extracting turns into the article. Re-saving a failed item shows it as extracting. An open queue shows a share-target save without being touched. |
 | `blocked.spec.mjs` | A site behind a bot wall is fetched through the fallback, all three pages into one item, with the log line RELEASE reads. A refused fallback ends as "Blocked". An ordinary failure is never sent to the fallback. |
 | `offline.spec.mjs` | With the network off: the queue loads, an article read earlier opens, an article that was only saved opens, an unvisited page shows "You're offline". A star and a Done made offline reach the server after reconnecting. |
+| `pictures.spec.mjs` | An article's pictures reach the reader: one whose `<img>` had no `src`, one inside a lightbox button, and the page's top picture above the text (requested without a referrer). An author avatar does not. A top picture that fails to load leaves no broken box. |
 | `notifications.spec.mjs` | Settings shows the section; the Group shares switch is saved on the server; switching the device on with no push service says so and stays off; the page holds no private key and asks no permission on load. The service worker turns a push message into the right notification. |
 
 ## What a pass does not show

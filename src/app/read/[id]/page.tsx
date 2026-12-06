@@ -14,6 +14,8 @@ import { DigestPending } from "@/components/DigestPending";
 import { ExtractionWatch } from "@/components/ExtractionWatch";
 import { listSummaries } from "@/lib/summarize/store";
 import { threadAdapterFor } from "@/lib/threads";
+import { leadImageToShow } from "@/lib/article-images";
+import { LeadImage } from "@/components/LeadImage";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +50,8 @@ export default async function ReadPage(props: PageProps<"/read/[id]">) {
 
   const failed = item.extractStatus === "failed";
   const pending = item.extractStatus === "pending";
+  // The page's own top picture, when the article body does not already hold it.
+  const leadImage = leadImageToShow(item);
 
   return (
     <div style={{ background: "var(--paper)", minHeight: "100dvh" }}>
@@ -205,6 +209,8 @@ export default async function ReadPage(props: PageProps<"/read/[id]">) {
             </a>
           </div>
         )}
+
+        {leadImage && <LeadImage src={leadImage} />}
 
         {item.contentHtml && (
           <div

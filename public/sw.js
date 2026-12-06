@@ -20,7 +20,7 @@
 // Bump on any change to styling or markup: cached article HTML references
 // hashed CSS/font URLs, and stale HTML pointing at deleted chunks renders
 // unstyled. Activation deletes every shell/asset cache not matching this.
-const VERSION = "v35";
+const VERSION = "v36";
 
 /*
  * Downloaded articles are versioned SEPARATELY, and this is the whole point.
