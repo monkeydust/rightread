@@ -7,6 +7,8 @@
  *  - a picture whose <img> has no src reaches the stored HTML with one;
  *  - the stored address is the srcset candidate nearest 1600px wide;
  *  - a figure's image inside a <button> survives Readability;
+ *  - a figure in a wrapper Readability takes for clutter (a class containing
+ *    "media") survives, with its caption, and a promo card does not ride along;
  *  - avatars and pixels (declared 64px or less) do not;
  *  - none of it widens what is stored: no srcset, <picture>, <source> or
  *    <button>, and no address that is not plain http(s);
@@ -23,7 +25,10 @@ import {
   samePicture,
   imageSources,
   leadImageToShow,
+  isMislabelledWrapper,
+  DISTRUSTED,
 } from "../src/lib/article-images.ts";
+import { Readability } from "@mozilla/readability";
 
 let failed = 0;
 let count = 0;
@@ -164,6 +169,97 @@ check("tiny: a percentage is not a size", !isTinyImage(img('src="/a.jpg" width="
   check("prepare: tiny images are removed, real ones kept", done.dropped === 2 && d.querySelectorAll("img").length === 1 && srcOf(d) === "/i/real.jpg", JSON.stringify(done));
 }
 
+// ── prepareImages: figures in wrappers that hold nothing else ────────
+
+{
+  // The shape anthropic.com serves: Readability deletes a <div> whose class
+  // contains "media", and the figure with it.
+  const d = doc(`<p>Before.</p><div class="post_media-column" data-type="image" data-width="full-width"><figure class="imageWithCaption"><img src="/i/chart.png" alt="A chart"><figcaption>What the chart shows.</figcaption></figure></div><p>After.</p>`);
+  const done = prepareImages(d, BASE);
+  check("release: a wrapper holding only a picture figure is unwrapped", done.released === 1 && d.querySelector("body > figure > img") !== null && !d.querySelector("div"), d.body.innerHTML.slice(0, 200));
+  check("release: the figure itself, its class and its caption are untouched", d.querySelector("figure")!.getAttribute("class") === "imageWithCaption" && /What the chart shows/.test(d.querySelector("figcaption")!.textContent ?? ""));
+}
+{
+  const d = doc(`<section class="media"><div id="media-inner"><figure><img src="/i/a.png"></figure></div></section>`);
+  const done = prepareImages(d, BASE);
+  check("release: nested wrappers come off one after another, by class or by id", done.released === 2 && d.querySelector("body > figure") !== null, `${done.released} ${d.body.innerHTML}`);
+}
+{
+  // A wrapper with an innocent name is not deleted for its name, so it is not touched.
+  const d = doc(`<div class="figure-wrap"><figure><img src="/i/a.png"></figure></div><div><figure><img src="/i/b.png"></figure></div>`);
+  const done = prepareImages(d, BASE);
+  check("release: a wrapper not called 'media' is left alone", done.released === 0 && d.querySelectorAll("div > figure").length === 2);
+}
+{
+  const d = doc(`<div class="media-gallery">\n  <figure><img src="/i/a.png"></figure>\n  <!-- two up -->\n  <figure><img src="/i/b.png"></figure>\n</div>`);
+  const done = prepareImages(d, BASE);
+  check("release: a wrapper of several picture figures, whitespace and comments", done.released === 1 && d.querySelectorAll("body > figure").length === 2, d.body.innerHTML);
+}
+{
+  const d = doc(`<div class="related-media"><figure><img src="/i/promo.png"></figure><h3>More from the Gazette</h3></div>`);
+  const done = prepareImages(d, BASE);
+  check("release: a wrapper with anything else in it is left alone", done.released === 0 && d.querySelector("div.related-media > figure") !== null);
+}
+{
+  const names: Array<[string, boolean]> = [
+    ["post_media-column", true],
+    ["media", true],
+    ["entry-media figure-block", true],
+    ["figure-wrap", false], // not the fault
+    ["", false],
+    ["social-media", false],
+    ["media sponsored", false],
+    ["related-media", false],
+    ["media-sidebar", false],
+    ["promo-media", false],
+    ["media-ad-slot", false],
+    ["media hidden", false],
+    ["media-share", false],
+    ["comment-media", false],
+    ["media-widget", false],
+    ["media-banner", false],
+    ["media-footer", false],
+    ["media-meta", false],
+  ];
+  const wrong = names.filter(([cls, want]) => isMislabelledWrapper(doc(`<div class="${cls}"></div>`).querySelector("div")!) !== want);
+  check("mislabelled: 'media' alone is the fault; any other distrusted word is not ours to overrule", wrong.length === 0, JSON.stringify(wrong));
+  check("mislabelled: an id is read like a class", isMislabelledWrapper(doc(`<div id="media-1"></div>`).querySelector("div")!) && !isMislabelledWrapper(doc(`<div class="media" id="sidebar"></div>`).querySelector("div")!));
+  check("mislabelled: asked twice, answers the same (the pattern keeps no position)", [1, 2, 3].every(() => isMislabelledWrapper(doc(`<div class="media-column"></div>`).querySelector("div")!)));
+}
+{
+  // The copied word lists must not fall behind the Readability that is installed.
+  const lists = (Readability.prototype as unknown as { REGEXPS: Record<string, RegExp> }).REGEXPS;
+  const words = [...lists.negative.source.split("|"), ...lists.unlikelyCandidates.source.split("|")].filter((w) => w !== "media");
+  const ours = new Set(DISTRUSTED.source.split("|"));
+  const missing = words.filter((w) => !ours.has(w));
+  check("distrusted: holds every negative and unlikely word of the installed Readability, bar 'media'", words.length > 40 && missing.length === 0, JSON.stringify(missing));
+  check("distrusted: and does not hold 'media'", !ours.has("media") && !DISTRUSTED.test("media"));
+}
+{
+  const d = doc(`<div class="media">Sponsored <figure><img src="/i/ad.png"></figure></div>`);
+  check("release: loose text beside the figure keeps the wrapper", prepareImages(d, BASE).released === 0 && d.querySelector("div.media") !== null);
+}
+{
+  const d = doc(`<ul><li><a href="/x"><figure><img src="/i/thumb.png"></figure></a></li></ul><article><figure><img src="/i/in-article.png"></figure></article>`);
+  const done = prepareImages(d, BASE);
+  check("release: a link, a list item and <article> are never unwrapped", done.released === 0 && d.querySelector("li > a > figure") !== null && d.querySelector("article > figure") !== null);
+}
+{
+  const d = doc(`<div class="media"><figure><figcaption>A caption with no picture.</figcaption></figure></div><div class="media"><figure><img alt="no address"></figure></div><div class="media"><figure><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></figure></div><div class="media"><figure><img src="/a.png" width="24" height="24"></figure></div>`);
+  const done = prepareImages(d, BASE);
+  check("release: a figure with no real picture frees nothing", done.released === 0 && d.querySelectorAll("div.media").length === 4, `${done.released}`);
+}
+{
+  const d = doc(`<div class="media-column"><figure><button class="zoom"><img src="/i/sluice.jpg"></button></figure></div>`);
+  const done = prepareImages(d, BASE);
+  check("release: works on a figure whose picture was first freed from a button", done.unwrapped === 1 && done.released === 1 && d.querySelector("body > figure > img") !== null);
+}
+{
+  const d = doc(`<div class="media-column"><figure><picture><source srcset="/i/a-800.png 800w"><img alt=""></picture></figure></div>`);
+  const done = prepareImages(d, BASE);
+  check("release: and on one whose <img> was first given its address", done.filled === 1 && done.released === 1, JSON.stringify(done));
+}
+
 // ── The whole pipeline, on a page with every fault at once ───────────
 
 const prose = [
@@ -250,6 +346,88 @@ ${opts.extra ?? ""}
     BASE
   );
   check("pipeline: no script address and no handler reaches stored HTML", !/javascript:|onerror/i.test(out.contentHtml), out.contentHtml.slice(-400));
+}
+
+{
+  // Figures between the paragraphs, each in a wrapper whose class says "media",
+  // and a promo card after the text that must not ride in with them.
+  const charts = ["tide-heights", "milling-hours"].map(
+    (name, i) =>
+      `<div class="gz_media-column" data-type="image" data-width="full-width"><figure class="gz_imageWithCaption"><img alt="Chart ${i + 1}" src="https://img.gazette.example/charts/${name}-2880.png" srcset="https://img.gazette.example/charts/${name}-720.png 720w, https://img.gazette.example/charts/${name}-1440.png 1440w, https://img.gazette.example/charts/${name}-2880.png 2880w"><figcaption>Caption of chart ${i + 1}, which Readability used to delete with its picture.</figcaption></figure></div>`
+  );
+  const paragraphs = prose.split("\n");
+  const html = `<!doctype html><html lang="en"><head><title>Five hours in twelve | The Fennick Gazette</title></head><body>
+<main><article><h1>Five hours in twelve</h1>
+<div class="gz_body">
+${paragraphs.slice(0, 2).join("\n")}
+${charts[0]}
+${paragraphs.slice(2, 4).join("\n")}
+${charts[1]}
+${paragraphs.slice(4).join("\n")}
+</div>
+<div class="related-media"><a href="/stories/another"><figure><img src="https://img.gazette.example/promos/another-story.jpg" alt=""></figure><h3>More from the Gazette</h3></a></div>
+</article></main></body></html>`;
+  const out = extractFromHtml(html, BASE);
+  const stored = imageSources(out.contentHtml);
+  check(
+    "pipeline: figures in a 'media' wrapper are stored, at the 1440 candidate",
+    stored.length === 2 &&
+      stored[0] === "https://img.gazette.example/charts/tide-heights-1440.png" &&
+      stored[1] === "https://img.gazette.example/charts/milling-hours-1440.png",
+    JSON.stringify(stored)
+  );
+  check("pipeline: their captions come back with them", /Caption of chart 1/.test(out.contentHtml) && /Caption of chart 2/.test(out.contentHtml));
+  check("pipeline: each chart is still between the paragraphs it sat between", out.contentHtml.indexOf("tide-heights") < out.contentHtml.indexOf("five hours of milling") && out.contentHtml.indexOf("five hours of milling") < out.contentHtml.indexOf("milling-hours"));
+  check("pipeline: the promo card does not ride in", !stored.some((x) => /promos/.test(x)) && !/More from the Gazette/.test(out.contentHtml), JSON.stringify(stored));
+  check("pipeline: still nothing the allow list forbids", !/srcset|data-type|data-width/i.test(out.contentHtml));
+}
+
+// ── What a release must never let in (RELEASE's review, 2026-12-06) ──
+
+{
+  // One block in the middle of an otherwise plain article, through the whole pipeline.
+  const paragraphs = prose.split("\n");
+  const articleWith = (block: string) =>
+    extractFromHtml(
+      `<!doctype html><html lang="en"><head><title>Five hours in twelve | The Fennick Gazette</title></head><body><main><article><h1>Five hours in twelve</h1>
+${paragraphs.slice(0, 3).join("\n")}
+${block}
+${paragraphs.slice(3).join("\n")}
+</article></main></body></html>`,
+      BASE
+    );
+  const fig = (name: string, caption = "") =>
+    `<figure><img src="https://img.gazette.example/blocks/${name}.jpg" alt="">${caption ? `<figcaption>${caption}</figcaption>` : ""}</figure>`;
+  const kept = (block: string) => imageSources(articleWith(block).contentHtml).length;
+
+  check("block: the fault itself, a figure in a 'media' wrapper, is stored", kept(`<div class="media-column">${fig("chart", "What the chart shows.")}</div>`) === 1);
+
+  const never: Array<[string, string, RegExp?]> = [
+    ["a hidden wrapper", `<div hidden>${fig("hidden")}</div>`],
+    ["a display:none wrapper", `<div style="display:none">${fig("display-none")}</div>`],
+    ["an aria-hidden wrapper", `<div aria-hidden="true">${fig("aria-hidden")}</div>`],
+    ["a sponsored wrapper, picture or caption", `<div class="sponsored">${fig("boots", "Sponsored: buy boots")}</div>`, /buy boots/],
+    ["a related-posts wrapper, picture or link text", `<div class="related-posts">${fig("other-story", `<a href="/stories/another">Read next: the lifeboat that never launched</a>`)}</div>`, /lifeboat that never launched/],
+    ["a sidebar holding a promo", `<div class="sidebar"><div class="promo">${fig("promo")}</div></div>`],
+    // The same six, each also called "media": the name must not buy them in.
+    ["a hidden 'media' wrapper", `<div class="media-column" hidden>${fig("hidden-media")}</div>`],
+    ["a 'media' wrapper styled display: none", `<div class="media-column" style="margin:0; display: none">${fig("display-none-media")}</div>`],
+    ["a 'media' wrapper styled visibility:hidden", `<div class="media-column" style="visibility:hidden">${fig("visibility-hidden-media")}</div>`],
+    ["an aria-hidden 'media' wrapper", `<div class="media-column" aria-hidden="true">${fig("aria-hidden-media")}</div>`],
+    ["a 'media' wrapper inside a hidden block", `<div hidden><div class="media-column">${fig("hidden-ancestor")}</div></div>`],
+    ["a 'media' wrapper inside a display:none block", `<div style="display:none"><div class="media-column">${fig("display-none-ancestor")}</div></div>`],
+    ["a 'sponsored media' wrapper", `<div class="sponsored media">${fig("boots-media", "Sponsored: buy boots")}</div>`, /buy boots/],
+    ["a 'related-media' wrapper", `<div class="related-media">${fig("other-story-media", `<a href="/stories/another">Read next: the lifeboat that never launched</a>`)}</div>`, /lifeboat that never launched/],
+    ["a sidebar holding a 'media' wrapper", `<div class="sidebar"><div class="media">${fig("sidebar-media")}</div></div>`],
+    ["a 'social-media' wrapper", `<div class="social-media">${fig("social")}</div>`],
+    ["a hidden figure in a 'media' wrapper", `<div class="media-column"><figure hidden><img src="https://img.gazette.example/blocks/hidden-figure.jpg" alt=""></figure></div>`],
+  ];
+  for (const [name, block, text] of never) {
+    const out = articleWith(block);
+    const stored = imageSources(out.contentHtml);
+    check(`block: never stored: ${name}`, stored.length === 0 && !(text && text.test(out.contentHtml)), `${JSON.stringify(stored)} ${text && text.test(out.contentHtml) ? "(text stored)" : ""}`);
+  }
+  check("block: the article around a refused block is whole", articleWith(never[0][1]).wordCount === articleWith("").wordCount);
 }
 
 // ── pictureKey / samePicture ─────────────────────────────────────────

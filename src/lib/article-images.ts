@@ -11,6 +11,14 @@
  *    figure of the article lost its picture and kept its caption.
  *  - An `<img>` inside a `<button>` (a lightbox trigger). Readability deletes
  *    buttons, contents and all.
+ *  - A figure in a wrapper Readability takes for clutter. Its clean-up pass
+ *    deletes a `<div>` whose class or id looks like page furniture, and the
+ *    words it looks for include `media`: on anthropic.com every figure sits in
+ *    `<div class="…media-column">`, so an article with fifteen charts was stored
+ *    with none (and without their captions). Readability never applies that
+ *    pass to a `<figure>` itself, so a wrapper that holds nothing but figures,
+ *    and that Readability would hold nothing against but that one word, is
+ *    unwrapped and the figure is judged with the text around it.
  *  - The picture at the top of the page, which usually sits in a header beside
  *    the article body rather than in it. Readability keeps the body. The page's
  *    `og:image` was already stored as `leadImage`; `leadImageToShow` decides
@@ -148,17 +156,133 @@ export type PreparedImages = {
   unwrapped: number;
   /** Tiny images removed. */
   dropped: number;
+  /** Wrappers named `media` that held nothing but picture figures and were unwrapped. */
+  released: number;
 };
+
+/** Wrappers that are only nesting. Never `article`, `main`, a list item or a link. */
+const RELEASABLE = new Set(["DIV", "SECTION", "SPAN"]);
+
+/** How far up a figure is released. Real pages nest one or two deep. */
+const MAX_RELEASE_DEPTH = 4;
+
+/**
+ * The one word whose presence in a wrapper's class or id is the fault being
+ * fixed: Readability counts it against a block, and sites use it for exactly
+ * the blocks that hold an article's figures (`media-column`, `post-media`).
+ */
+const FAULT_WORD = /media/gi;
+
+/**
+ * Every other reason Readability has to distrust a block by its name: its
+ * `negative` and `unlikelyCandidates` lists (version 0.6.0), merged, with
+ * `media` taken out. A wrapper matching any of these is left for Readability
+ * to judge, because unwrapping it would throw away the very name Readability
+ * judges it by: a `sponsored`, `related-posts` or `sidebar` block holding only
+ * a figure would otherwise be stored as if it were part of the article.
+ * tests/article-images.test.mts checks this against the installed lists.
+ */
+export const DISTRUSTED =
+  /-ad-|hidden|^hid$| hid$| hid |^hid |banner|combx|comment|com-|contact|footer|gdpr|masthead|meta|outbrain|promo|related|scroll|share|shoutbox|sidebar|skyscraper|sponsor|shopping|tags|widget|ai2html|breadcrumbs|community|cover-wrap|disqus|extra|header|legends|menu|remark|replies|rss|social|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote/i;
+
+/** A `<figure>` that shows a picture: an `<img>` with an address, tiny ones being gone already. */
+function isPictureFigure(el: Element): boolean {
+  if (el.tagName !== "FIGURE") return false;
+  return [...el.querySelectorAll("img")].some((img) => {
+    const src = (img.getAttribute("src") ?? "").trim();
+    return src !== "" && !/^data:/i.test(src);
+  });
+}
+
+/** Whether an element holds picture figures and nothing else: no text, no other element. */
+function holdsOnlyPictureFigures(el: Element): boolean {
+  let figures = 0;
+  for (const node of el.childNodes) {
+    if (node.nodeType === 3) {
+      if ((node.textContent ?? "").trim() !== "") return false;
+    } else if (node.nodeType === 1) {
+      if (!isPictureFigure(node as Element)) return false;
+      figures++;
+    }
+    // Comments and the like say nothing either way.
+  }
+  return figures > 0;
+}
+
+/** The element says of itself that it is not shown. */
+function saysHidden(el: Element): boolean {
+  if (el.hasAttribute("hidden")) return true;
+  if ((el.getAttribute("aria-hidden") ?? "").trim().toLowerCase() === "true") return true;
+  const style = (el.getAttribute("style") ?? "").toLowerCase().replace(/\s+/g, "");
+  return /(^|;)display:none/.test(style) || /(^|;)visibility:hidden/.test(style);
+}
+
+/**
+ * Hidden, by its own word or any ancestor's. A page keeps lightbox copies and
+ * no-script duplicates of its pictures in hidden blocks, and what a page does
+ * not show its own readers is not part of the article.
+ */
+function isHidden(el: Element): boolean {
+  for (let e: Element | null = el; e; e = e.parentElement) {
+    if (saysHidden(e)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a wrapper's own name is the fault and nothing but the fault: its
+ * class and id contain `media`, and with that word removed give Readability no
+ * other reason to distrust it.
+ *
+ * Deliberately narrower than "holds only a figure". A wrapper with an innocent
+ * name is not deleted for its name, so it needs no help; and when Readability
+ * drops one for another reason (a figure whose caption is all link, say) the
+ * same shape is as often a link to another story as a credited chart, and
+ * this code cannot tell them apart.
+ */
+export function isMislabelledWrapper(el: Element): boolean {
+  const name = `${el.getAttribute("class") ?? ""} ${el.getAttribute("id") ?? ""}`;
+  FAULT_WORD.lastIndex = 0;
+  if (!FAULT_WORD.test(name)) return false;
+  return !DISTRUSTED.test(name.replace(FAULT_WORD, " "));
+}
+
+/**
+ * Lifts picture figures out of a wrapper that Readability would delete for
+ * being called `media`.
+ *
+ * A wrapper is unwrapped only when all of these hold, checked again at every
+ * level on the way up:
+ *   - it is a `<div>`, `<section>` or `<span>`;
+ *   - it holds picture figures and nothing else (no text, no other element);
+ *   - its name is the fault and only the fault (`isMislabelledWrapper`);
+ *   - neither it nor anything above it is hidden.
+ * It only ever removes the wrapper and leaves its children where it stood.
+ */
+function releaseFigures(doc: Document): number {
+  let released = 0;
+  for (const figure of [...doc.querySelectorAll("figure")]) {
+    if (!isPictureFigure(figure) || isHidden(figure)) continue;
+    for (let depth = 0; depth < MAX_RELEASE_DEPTH; depth++) {
+      const wrapper = figure.parentElement;
+      if (!wrapper || !RELEASABLE.has(wrapper.tagName) || !wrapper.parentElement) break;
+      if (!holdsOnlyPictureFigures(wrapper) || !isMislabelledWrapper(wrapper)) break;
+      wrapper.replaceWith(...wrapper.childNodes);
+      released++;
+    }
+  }
+  return released;
+}
 
 /**
  * Makes a page's images survivable, in place, before Readability sees it.
  *
- * Only ever sets `src`, unwraps a `<button>`, or removes an `<img>`. It adds no
- * element and no other attribute, so it cannot widen what the sanitizer is
+ * Only ever sets `src`, unwraps a `<button>` or a mislabelled figure wrapper, or
+ * removes an `<img>`. It adds no element and no other attribute, so it cannot widen what the sanitizer is
  * later asked to judge.
  */
 export function prepareImages(doc: Document, baseUrl: string): PreparedImages {
-  const done: PreparedImages = { filled: 0, resized: 0, unwrapped: 0, dropped: 0 };
+  const done: PreparedImages = { filled: 0, resized: 0, unwrapped: 0, dropped: 0, released: 0 };
 
   for (const img of [...doc.querySelectorAll("img")]) {
     if (isTinyImage(img)) {
@@ -196,6 +320,10 @@ export function prepareImages(doc: Document, baseUrl: string): PreparedImages {
     button.replaceWith(...button.childNodes);
     done.unwrapped++;
   }
+
+  // Last: by now every picture that will have an address has one, and a
+  // figure freed from its <button> counts as a picture figure.
+  done.released = releaseFigures(doc);
 
   return done;
 }
