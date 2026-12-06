@@ -94,6 +94,19 @@ export const CLIENT_TIMEOUT_MS = 8000;
  * stalled connection hangs for the OS timeout, which is how tapping things came
  * to do nothing at all in flight.
  */
+/** Requests through `netFetch` that change something on the server and have not settled. */
+let writes = 0;
+
+/**
+ * How many changing requests (anything but GET or HEAD) are in flight.
+ *
+ * For code that is about to reload the page and must not do it across a save
+ * that has been sent and not answered.
+ */
+export function writesInFlight(): number {
+  return writes;
+}
+
 export async function netFetch(
   input: RequestInfo | URL,
   init: RequestInit = {},
@@ -106,6 +119,9 @@ export async function netFetch(
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const method = (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const isWrite = method !== "GET" && method !== "HEAD";
+  if (isWrite) writes++;
   try {
     const response = await fetch(input, { ...init, signal: controller.signal });
     // A 5xx means the server answered, so the network is fine even though the
@@ -117,6 +133,7 @@ export async function netFetch(
     throw err;
   } finally {
     clearTimeout(timer);
+    if (isWrite) writes--;
   }
 }
 

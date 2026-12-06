@@ -65,6 +65,7 @@ browser is given the matching cookie.
 | `blocked.spec.mjs` | A site behind a bot wall is fetched through the fallback, all three pages into one item, with the log line RELEASE reads. A refused fallback ends as "Blocked". An ordinary failure is never sent to the fallback. |
 | `offline.spec.mjs` | With the network off: the queue loads, an article read earlier opens, an article that was only saved opens, an unvisited page shows "You're offline". A star and a Done made offline reach the server after reconnecting. |
 | `pictures.spec.mjs` | An article's pictures reach the reader: one whose `<img>` had no `src`, one inside a lightbox button, one in a wrapper Readability deletes, and the page's top picture above the text (requested without a referrer). An author avatar does not. A top picture that fails to load leaves no broken box. |
+| `worker-claim.spec.mjs` | A page that starts loading while the service worker is installing ends up controlled (the real race, four fresh installs). An uncontrolled page is reloaded once and only once in a tab; not while someone is typing; not while offline. |
 | `notifications.spec.mjs` | Settings shows the section; the Group shares switch is saved on the server; switching the device on with no push service says so and stays off; the page holds no private key and asks no permission on load. The service worker turns a push message into the right notification. |
 
 ## What a pass does not show
