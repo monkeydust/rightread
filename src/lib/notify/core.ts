@@ -95,6 +95,34 @@ export function groupShareMessage(input: {
   };
 }
 
+/**
+ * What a finished summary says.
+ *
+ * Carries only what the reader already has on the page: the item's title and
+ * the summary itself. On a refresh the delta is what they came back for, so
+ * "since last time" is preferred over the tldr, and the new-comment count —
+ * known only when the thread was read as structure — says whether there was
+ * anything to come back to. The tag is per item, so a second refresh replaces
+ * the first notification instead of stacking under it.
+ */
+export function summaryReadyMessage(input: {
+  itemId: string;
+  title: string | null;
+  tldr: string;
+  sinceLast?: string | null;
+  newComments?: number | null;
+}): Message {
+  const added = input.newComments && input.newComments > 0 ? input.newComments : 0;
+  const lead = added ? `${added} new comment${added === 1 ? "" : "s"} · ` : "";
+  const text = input.sinceLast?.trim() || input.tldr;
+  return {
+    title: clip(input.title?.trim() || "rightread", 80),
+    body: clip(`${lead}${text}`, 300),
+    path: safePath(`/read/${input.itemId}`),
+    tag: `summary-${input.itemId}`,
+  };
+}
+
 /** The test notification from Settings. */
 export function testMessage(): Message {
   return {

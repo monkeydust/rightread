@@ -15,6 +15,7 @@ import {
   groupShareMessage,
   othersInGroup,
   pushChannel,
+  summaryReadyMessage,
   type Channel,
   type DispatchResult,
   type Message,
@@ -135,4 +136,25 @@ export function notifyGroupShare(input: {
       })
     );
   })().catch(() => {});
+}
+
+/**
+ * Tells the reader who asked for a summary that it is ready.
+ *
+ * Called by `refreshSummary` once the new row is stored, which is the one
+ * place a summary comes into existence — so a second caller joining an
+ * in-flight generation is not notified twice. Everything the message needs is
+ * handed in; nothing is read here. Detached and fail-soft like every other
+ * notification: the summary is stored either way.
+ */
+export function notifySummaryReady(input: {
+  userId: string;
+  itemId: string;
+  title: string | null;
+  tldr: string;
+  sinceLast?: string | null;
+  newComments?: number | null;
+}): void {
+  const { userId, ...message } = input;
+  notify("summary_ready", [userId], summaryReadyMessage(message));
 }

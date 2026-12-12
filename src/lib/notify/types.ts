@@ -27,6 +27,12 @@ export const NOTIFICATION_TYPES = [
     description: "When someone shares a link to a group you are in.",
     defaultOn: true,
   },
+  {
+    id: "summary_ready",
+    label: "Summaries",
+    description: "When a summary you asked for is ready.",
+    defaultOn: true,
+  },
 ] as const satisfies readonly NotificationType[];
 
 export type NotificationTypeId = (typeof NOTIFICATION_TYPES)[number]["id"];

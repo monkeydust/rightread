@@ -45,6 +45,7 @@ import {
   pushPayload,
   recipientsWanting,
   safePath,
+  summaryReadyMessage,
   testMessage,
   type Channel,
   type Message,
@@ -62,6 +63,7 @@ const unb64u = (s: string) => Buffer.from(s, "base64url");
 
 // ── Registry and preferences ─────────────────────────────────────
 check("registry: group_share exists", isNotificationTypeId("group_share"));
+check("registry: summary_ready exists", isNotificationTypeId("summary_ready"));
 check("registry: unknown id refused", !isNotificationTypeId("nope") && !isNotificationTypeId(7));
 check(
   "registry: ids are unique and well formed",
@@ -73,6 +75,8 @@ check("prefs: null means the default", wantsType("group_share", null));
 check("prefs: stored off wins", !wantsType("group_share", false));
 check("prefs: stored on wins", wantsType("group_share", true));
 check("prefs: an unknown type is never wanted, even if stored on", !wantsType("retired", true));
+check("prefs: no row means the default (on for summaries)", wantsType("summary_ready", undefined));
+check("prefs: summaries can be switched off", !wantsType("summary_ready", false));
 {
   const rows = resolvePreferences([
     { type: "group_share", enabled: false },
@@ -167,6 +171,46 @@ check(
   check("payload: exactly the fields the worker reads", keys === "body,path,tag,title,type,v", keys);
   const p = JSON.parse(pushPayload("group_share", m));
   check("payload: version 1 and the type", p.v === 1 && p.type === "group_share");
+}
+
+// ── A summary that is ready ───────────────────────────────────────
+{
+  const first = summaryReadyMessage({
+    itemId: "abc123",
+    title: "Ask HN: what do you use to read offline?",
+    tldr: "Readers recommend three tools, and one of them is this app.",
+  });
+  check("summary: title is the item's", first.title === "Ask HN: what do you use to read offline?");
+  check("summary: body is the tldr", first.body === "Readers recommend three tools, and one of them is this app.");
+  check("summary: a tap opens the reader", first.path === "/read/abc123");
+  check("summary: the tag is per item, so a refresh replaces", first.tag === "summary-abc123");
+  check("summary: the payload carries the type", JSON.parse(pushPayload("summary_ready", first)).type === "summary_ready");
+
+  const refreshed = summaryReadyMessage({
+    itemId: "abc123",
+    title: "Ask HN: what do you use to read offline?",
+    tldr: "The whole thread in one line.",
+    sinceLast: "Two more people said the same thing.",
+    newComments: 2,
+  });
+  check(
+    "summary: a refresh leads with what is new",
+    refreshed.body === "2 new comments · Two more people said the same thing.",
+    refreshed.body
+  );
+  check("summary: the delta is preferred over the tldr", !refreshed.body.includes("whole thread"));
+
+  const single = summaryReadyMessage({ itemId: "i", title: "T", tldr: "x", newComments: 1 });
+  check("summary: one new comment is singular", single.body === "1 new comment · x", single.body);
+
+  const nothingNew = summaryReadyMessage({ itemId: "i", title: "T", tldr: "x", sinceLast: "y", newComments: 0 });
+  check("summary: nothing new means no count", nothingNew.body === "y", nothingNew.body);
+
+  const untitled = summaryReadyMessage({ itemId: "i", title: "   ", tldr: "x" });
+  check("summary: an untitled item still reads", untitled.title === "rightread");
+
+  const long = summaryReadyMessage({ itemId: "i", title: "T".repeat(200), tldr: "y".repeat(500) });
+  check("summary: long text is clipped for a lock screen", long.title.length === 80 && long.body.length === 300);
 }
 check("path: in-app path kept", safePath("/groups/abc") === "/groups/abc");
 check("path: full URL refused", safePath("https://evil.example/") === "/");

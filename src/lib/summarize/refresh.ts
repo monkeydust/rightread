@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { getItem } from "@/lib/items";
 import { publish } from "@/lib/events";
+import { notifySummaryReady } from "@/lib/notify";
 import { persistArticle, runExtraction } from "@/lib/capture";
 import { threadAdapterFor, fetchThread, renderThread } from "@/lib/threads";
 import { summarizePage, summarizeThread } from "./index";
@@ -30,6 +31,10 @@ export class ThreadFetchError extends Error {}
  *
  * Not fail-soft, on purpose: the user pressed a button. Every failure surfaces
  * as a typed error the route turns into a message.
+ *
+ * The one exception is the notification that says the summary is ready. It is
+ * sent after the row is stored, detached and fail-soft like every other
+ * notification, so it can never turn a summary that exists into an error.
  */
 export async function refreshSummary(userId: string, itemId: string): Promise<StoredSummary> {
   const item = await getItem(userId, itemId);
@@ -55,7 +60,7 @@ export async function refreshSummary(userId: string, itemId: string): Promise<St
     await persistArticle(itemId, renderThread(thread), userId, notify);
     const result = await summarizeThread(thread, previous);
 
-    return saveSummary({
+    const stored = await saveSummary({
       userId,
       itemId,
       kind: "conversation",
@@ -74,6 +79,17 @@ export async function refreshSummary(userId: string, itemId: string): Promise<St
       costUsd: result.costUsd,
       durationMs: result.durationMs,
     });
+
+    notifySummaryReady({
+      userId,
+      itemId,
+      title: thread.title || item.title,
+      tldr: stored.tldr,
+      sinceLast: stored.sinceLast,
+      newComments: stored.newComments,
+    });
+
+    return stored;
   }
 
   // Page path. runExtraction never throws and keeps a working copy when the
@@ -96,7 +112,7 @@ export async function refreshSummary(userId: string, itemId: string): Promise<St
     previous,
   });
 
-  return saveSummary({
+  const stored = await saveSummary({
     userId,
     itemId,
     kind: fresh.kind,
@@ -115,4 +131,15 @@ export async function refreshSummary(userId: string, itemId: string): Promise<St
     costUsd: result.costUsd,
     durationMs: result.durationMs,
   });
+
+  notifySummaryReady({
+    userId,
+    itemId,
+    title: fresh.title,
+    tldr: stored.tldr,
+    sinceLast: stored.sinceLast,
+    newComments: stored.newComments,
+  });
+
+  return stored;
 }
