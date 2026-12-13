@@ -9,9 +9,8 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      # Host ports already taken on the Hetzner box: 3000 uk-property-analyzer
-      # (rightdata.uk), 3001 rightmind, 3002 previously used by a Caddy
-      # listener. Caddy proxies read.rightdata.uk to this one.
+      # Host ports already taken on the Hetzner box are listed in DEPLOYMENT.md
+      # ("Port map on this host"). Caddy proxies www.rightread.net to this one.
       - "3003:3000"
     environment:
       - NODE_ENV=production

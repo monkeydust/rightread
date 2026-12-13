@@ -79,6 +79,7 @@ OPENROUTER_SUMMARY_MODEL="openai/gpt-5.6-sol"   # optional; blank = OPENROUTER_M
 TINYFISH_API_KEY=""                             # optional; blank = no fetch fallback
 VAPID_PUBLIC_KEY=""                             # optional; blank = no phone notifications
 VAPID_PRIVATE_KEY=""                            # secret; pair of the one above
+VAPID_SUBJECT=""                                # optional; blank = https://www.rightread.net
 ```
 
 `EMAIL_FROM` must use a domain **verified at resend.com/domains**, and this
@@ -139,7 +140,8 @@ pages, one request every 1.5 seconds. Things to know before setting it:
 `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` turn on phone notifications
 (`src/lib/notify/`, Web Push). When someone shares a link into a group, the
 group's other members get a system notification on each device where they
-switched notifications on in Settings.
+switched notifications on in Settings. The person who asked for a thread
+summary gets one when it is ready. Each kind has its own switch in Settings.
 
 - Generate the pair once: `docker run --rm rightread_app:latest node scripts/vapid-keys.mjs`
   prints the two lines for `.env.prod`. Nothing is written to disk. The private
@@ -151,11 +153,14 @@ switched notifications on in Settings.
   notifications are not set up. `VAPID_SUBJECT` is the contact push services
   see, an `https:` or `mailto:` URL (default `https://www.rightread.net`).
 - The server sends only to the browsers' own push services (Google, Mozilla,
-  Microsoft, Apple), over https, with a 10 second timeout. A message carries the
-  group name, who shared, the title and the site, encrypted for that device.
+  Microsoft, Apple), over https, with a 10 second timeout. A group-share message
+  carries the group name, who shared, the title and the site; a summary message
+  carries the item's title and the start of the summary. Both are encrypted for
+  that device.
 - A device is removed when the push service says its subscription is gone
   (404/410), when the user switches it off, and when they sign out.
-- Each batch logs one line, `[notify] type=group_share recipients=… sent=… failed=… pruned=…`.
+- Each batch logs one line, `[notify] type=… recipients=… sent=… failed=… pruned=…`,
+  where `type` is `group_share` or `summary_ready`.
   No titles, addresses or endpoints are logged. `sent` means the push service
   accepted the message, not that the phone showed it.
 - Check after deploy: `docker exec rightread_app_1 sh -c 'echo ${#VAPID_PUBLIC_KEY} ${#VAPID_PRIVATE_KEY}'`
@@ -191,6 +196,25 @@ docker rm -f $(docker ps -aq -f name=rightread) 2>/dev/null || true
 docker-compose --env-file .env.prod up -d --build
 ```
 
+### Before an update goes live
+
+Test and build first, then check the new image in a browser before it replaces
+the running one. One of these at a time: each takes most of a gigabyte of memory.
+
+```bash
+docker run --rm -v "$PWD":/app -w /app node:24-bookworm-slim sh -c \
+  "npm ci && DATABASE_URL=file:/tmp/x.db npx prisma generate && npm test"
+docker-compose build
+tests/e2e/run.sh
+```
+
+`npm test` runs from the source tree because `tests/` is left out of the image.
+
+`tests/e2e/run.sh` runs the built app in a real browser on a closed Docker
+network (about a minute; see `tests/e2e/README.md`). `tests/e2e/canary.sh` makes
+one real save through TinyFish on a throwaway copy; it is not part of a routine
+deploy.
+
 ### Rolling back a release that added tables
 
 `start.sh` runs `npx prisma db push` at boot under `set -e`, and `db push`
@@ -209,13 +233,10 @@ Two consequences worth holding onto:
 
   ```bash
   docker-compose --env-file .env.prod exec app \
-    sqlite3 /app/data/production.db \
-    "DROP TABLE IF EXISTS GroupShareDismissal; \
-     DROP TABLE IF EXISTS GroupShare; \
-     DROP TABLE IF EXISTS GroupInvite; \
-     DROP TABLE IF EXISTS MemberOf; \
-     DROP TABLE IF EXISTS \"Group\";"
+    node -e "const{DatabaseSync}=require('node:sqlite');new DatabaseSync('/app/data/production.db').exec('DROP TABLE IF EXISTS GroupShareDismissal; DROP TABLE IF EXISTS GroupShare; DROP TABLE IF EXISTS GroupInvite; DROP TABLE IF EXISTS MemberOf; DROP TABLE IF EXISTS \"Group\";')"
   ```
+
+  (The image has no `sqlite3` command; Node's built-in SQLite does the same.)
 
   Take a backup first (`npm run db:backup`) — this is the one operation here
   that genuinely destroys data.

@@ -22,7 +22,7 @@ const MAX_AGE_DAYS = 60;
 const MAX_PER_SOURCE = 200;
 
 /**
- * Overlap guard. The hourly timer and the manual refresh button can fire
+ * Overlap guard. The 15-minute timer and the manual refresh button can fire
  * together; running two polls at once doubles load for zero benefit. A plain
  * module flag suffices because the app is exactly one Node process — the same
  * assumption src/lib/events.ts documents for SSE.

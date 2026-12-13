@@ -56,7 +56,10 @@ the article saved to rightread.
 
 **Extract properly.** Readability pulls out the article, DOMPurify sanitises it
 under a strict allowlist, then a tidy pass removes the wrappers, empty paragraphs
-and wiki `[edit]` links Readability leaves behind.
+and wiki `[edit]` links Readability leaves behind. Pictures stay where the
+article put them. A site that turns the server away with a bot wall can be
+fetched through TinyFish instead, and a forum thread spread over many pages is
+saved as one item.
 
 **Read offline.** A service worker caches every article you open. Serif type,
 adjustable size and width, light/sepia/dark, and it remembers where you stopped.
@@ -65,7 +68,7 @@ adjustable size and width, light/sepia/dark, and it remembers where you stopped.
 matter, and an archive for things you've finished.
 
 **Compact the backlog.** One button archives everything unread from more
-than a week ago (starred items stay) and leaves a single digest at the top of
+than a week ago (starred items and earlier digests stay) and leaves a single digest at the top of
 the queue: what the pile was about, by theme, with a link to every archived
 article. Nothing is deleted.
 
@@ -77,6 +80,13 @@ News is read as a proper nested thread, not a wall of text) a button gives you
 where it stands, who disagrees, the comments worth reading and the links people
 dropped. Press it again next week and you get "since last time", with every
 earlier summary kept underneath. Nothing is summarised unless you ask.
+
+**Share with a group.** A group is a shared shelf. Members put links from their
+own library on it, and anyone in the group can save one to their own queue.
+
+**Get told.** Switch notifications on in Settings, per device, and the phone
+tells you when someone shares to one of your groups, or when a summary you asked
+for is ready. Each kind has its own switch.
 
 **Search two ways.** Keyword search over the full text, and semantic search that
 finds pages about what you asked even when they never use your words. The two
@@ -90,9 +100,12 @@ the same embeddings, where the clusters are reading interests nobody declared.
 
 ```bash
 npm install
-npx prisma db push        # creates prisma/dev.db
-npm run dev               # http://localhost:3002
+npx prisma db push          # creates prisma/dev.db
+npm run dev -- -p 3002      # http://localhost:3002
 ```
+
+Put the variables below in a `.env` file first. Two are needed to sign in at
+all: `AUTH_SECRET`, and `RIGHTREAD_ALLOWED_EMAILS` with your address in it.
 
 Sign in with your email. **Without a Resend key the magic link is printed to
 the server console.** Copy it from there.
@@ -117,7 +130,7 @@ Stack: Next.js 16 · React 19 · Prisma + SQLite · Auth.js (magic link via Rese
 | `OPENROUTER_EMBED_MODEL` | Defaults to `openai/text-embedding-3-small`. Changing it invalidates stored vectors. |
 | `OPENROUTER_SEMANTIC_FLOOR` | Semantic search cut-off, 0 to 1. Defaults to `0.22`. |
 | `TINYFISH_API_KEY` | Optional. When a site refuses the server with a bot wall, the page is fetched through [TinyFish](https://docs.tinyfish.ai/fetch-api) instead, which is sent that page's URL. Blank means off: blocked saves fail and wait for a paste. |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Optional. The key pair for phone notifications (Web Push). Blank means off: nothing is sent and Settings says notifications are not set up. Generate with `node scripts/vapid-keys.mjs`. The private key is a secret. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Optional. The key pair for phone notifications (Web Push). Blank means off: nothing is sent and Settings says notifications are not set up. Generate with `node scripts/vapid-keys.mjs`, once: a new pair unsubscribes every device. The private key is a secret. |
 | `VAPID_SUBJECT` | Optional. Contact shown to push services, an `https:` or `mailto:` URL. Defaults to `https://www.rightread.net`. |
 | `GRAPH_EDGE_FLOOR` / `GRAPH_MAX_NODES` | Graph noise guard (`0.15`) and size cap (`2000`). |
 | `RIGHTREAD_PHRASE_FLOOR` / `RIGHTREAD_REC_FLOOR` | Discover cut-offs (`0.32` phrase, `0.45` article). |
@@ -197,16 +210,45 @@ filed under "because you saved X". Recommendations are per-article, so dismissin
 one holds however it's found next, and an empty Discover says which of the three
 reasons it's empty rather than staying blank.
 
+**Blocked sites.** Some sites answer every server with a bot wall, so a page you
+were just reading arrives as a failed save. With `TINYFISH_API_KEY` set, a save
+that fails that way and only that way (403, 429 or 503 carrying Cloudflare's
+markers) is fetched through TinyFish, and a paginated thread is followed one
+page at a time into a single item, 40 pages at most. The trigger is that narrow
+because the page's URL goes to a third party. What comes back is untrusted and
+is sanitised like any other page.
+
+**Pictures.** An article's pictures are stored as links to the original site;
+the server never fetches them, so they need a connection to show. Readability
+drops more of them than it should (an image with only a `srcset`, a figure
+wrapped in a button, a figure in a `<div>` named "media"), so a pass before it
+repairs those cases and removes images of 64 pixels or less. The picture a site
+puts above the article is shown at the top of the reader, unless the body
+already has it.
+
+**Notifications.** Web Push, with no push library: the server signs and encrypts
+each message itself and sends it only to the push services browsers use (Google,
+Mozilla, Microsoft, Apple). A message carries only what its recipient could
+already see in the app. A device is forgotten when its push service says the
+subscription is gone, when it is switched off, and at sign-out.
+
 ## How it works
 
 | Area | Where |
 | --- | --- |
 | Extraction / sanitising / tidying | `src/lib/extract.ts`, `sanitize.ts`, `tidy.ts` |
+| Pictures | `src/lib/article-images.ts`, `src/components/LeadImage.tsx` |
+| Blocked-site fallback | `src/lib/fetch-fallback/` |
 | Capture | `src/lib/capture.ts`, `src/app/api/capture` |
 | Ordering | `src/lib/reorder.ts` (sparse float positions) |
 | Reader | `src/app/read/[id]`, `.prose-reader` in `globals.css` |
-| Offline | `public/sw.js` |
+| Offline | `public/sw.js`, `src/lib/connectivity.ts`, `src/lib/outbox.ts` |
+| Live updates | `src/lib/events.ts`, `src/app/api/events` |
 | Classification / LLM | `src/lib/classify/`, `src/lib/openrouter.ts` |
+| Thread summaries | `src/lib/summarize/`, `src/lib/threads/` |
+| Groups | `src/lib/groups/` |
+| Notifications | `src/lib/notify/`, the `push` handler in `public/sw.js` |
+| Browser tests | `tests/e2e/` |
 
 **Ordering** uses sparse floats: a move sets the item's position to the midpoint
 of its neighbours, one row written rather than a renumbered list, and the queue
@@ -218,6 +260,15 @@ instantly and the text fills in a second later. A page that can't be extracted
 stays in the list with the error, a retry, and a link to the original, so a
 failed extraction never loses the save.
 
+**Open pages keep up.** A queue left open hears of a save made from the share
+sheet or the extension over a server-sent event stream and shows it without a
+refresh. A reader page showing "still extracting" or a failure checks again by
+itself and reloads when the article is there.
+
+**The service worker** controls a page from its next load, so a page that
+started loading while the worker was first installing would stay without it.
+That page reloads itself once, when you are online and not typing.
+
 ## Security
 
 - Article HTML is rendered with `dangerouslySetInnerHTML`, so it's sanitised with
@@ -228,6 +279,14 @@ failed extraction never loses the save.
   every redirect hop, including client-side `<meta refresh>` bounces. The check
   is on the hostname, not the resolved address, so a DNS name pointed at
   `127.0.0.1` would not be caught.
+- With `TINYFISH_API_KEY` set, the URL of a page whose site blocked the server
+  is sent to TinyFish. Nothing else is, and pages that fetch normally never go
+  there. The HTML it returns goes through the same sanitiser.
+- Pictures are links to the original site, loaded by your browser when you read.
+  The server does not fetch them.
+- Push subscriptions are capability URLs. Only addresses on the known push
+  services are stored or called, they are never logged, and message contents are
+  encrypted for the device.
 - Capture tokens are stored as SHA-256 hashes; the plaintext is shown once.
 - Cookie-authenticated capture is same-origin only; cross-origin callers need a
   bearer token, which a browser never attaches automatically.
@@ -239,6 +298,7 @@ npm run dev            # dev server
 npm run build          # production build
 npm test               # the full suite
 tests/e2e/run.sh       # the built app in a real browser (Docker; see tests/e2e/README.md)
+node scripts/vapid-keys.mjs  # a key pair for phone notifications
 npm run db:backup      # timestamped SQLite backup
 npm run db:merge       # additive merge between two databases
 npm run search:backfill  # index existing items

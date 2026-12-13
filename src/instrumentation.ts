@@ -1,6 +1,6 @@
 /**
- * Boot hook (Next.js instrumentation convention): starts the hourly source
- * poll. This is the app's only scheduled work, and it lives in-process rather
+ * Boot hook (Next.js instrumentation convention): starts the source poll,
+ * every 15 minutes. This is the app's only scheduled work, and it lives in-process rather
  * than in system cron so a deploy is still just "pull and rebuild" — nothing
  * to configure on the box.
  *
