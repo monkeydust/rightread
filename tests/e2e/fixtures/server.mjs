@@ -160,7 +160,9 @@ function image(req, res, path) {
  * used to lose (see src/lib/article-images.ts): a hero in the page header, a
  * <picture> whose <img> has no src, a figure's image inside a <button>, a
  * figure in a wrapper whose class says "media" (Readability deletes those),
- * and an author avatar that is not a picture of anything.
+ * a figure whose picture refuses any request that carries a referrer (a site
+ * with hotlink protection), and an author avatar that is not a picture of
+ * anything.
  *
  * A path containing "broken-hero" names an og:image that does not exist.
  */
@@ -201,7 +203,9 @@ ${p.slice(0, 3).join("\n")}
 ${p.slice(3, 5).join("\n")}
 <figure><button type="button" class="lightbox"><img src="/img/new-wheel.png" alt="The new wheel"></button><figcaption>New oak on the old shaft.</figcaption></figure>
 <div class="gz_media-column" data-type="image"><figure class="gz_imageWithCaption"><img src="/img/fit-2880/milling-hours.png" srcset="/img/fit-720/milling-hours.png 720w, /img/fit-1440/milling-hours.png 1440w, /img/fit-2880/milling-hours.png 2880w" alt="Milling hours"><figcaption>Five hours of milling in every twelve.</figcaption></figure></div>
-${p.slice(5).join("\n")}
+${p.slice(5, 6).join("\n")}
+<figure><img src="/img/fit-900/burr-stones-no-referrer.png" alt="The burr stones"><figcaption>The French burrs, newly dressed.</figcaption></figure>
+${p.slice(6).join("\n")}
 </article>
 </main>
 <footer><p>The Fennick Gazette is not a real newspaper.</p></footer>
