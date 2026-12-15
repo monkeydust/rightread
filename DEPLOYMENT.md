@@ -22,9 +22,15 @@ Let's Encrypt automatically.
 | 3010 | rightmind container |
 | 3020 | rightscribe |
 | 4416 | pot-provider |
-| **3003** | **rightread** |
+| **3003** | **rightread** (on `127.0.0.1` only) |
 
 Verify with `ss -tlnp` before assuming a port is free.
+
+`docker-compose.yml` publishes the port as `127.0.0.1:3003:3000`, so only Caddy
+on the same host can reach the app. Keep the `127.0.0.1`: Docker publishes a
+bare `3003:3000` on every interface and writes its own firewall rules ahead of
+ufw's, which would put the app on the internet as plain HTTP, past Caddy and
+its certificate.
 
 ## Why HTTPS is mandatory here
 

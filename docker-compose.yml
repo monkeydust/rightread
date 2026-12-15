@@ -11,7 +11,10 @@ services:
     ports:
       # Host ports already taken on the Hetzner box are listed in DEPLOYMENT.md
       # ("Port map on this host"). Caddy proxies www.rightread.net to this one.
-      - "3003:3000"
+      # Loopback only: Caddy on this host is the single way in. Without the
+      # 127.0.0.1 Docker publishes the port on every interface, firewall or
+      # not, and the app is served to the internet as plain HTTP.
+      - "127.0.0.1:3003:3000"
     environment:
       - NODE_ENV=production
       - DATABASE_URL=file:/app/data/production.db
