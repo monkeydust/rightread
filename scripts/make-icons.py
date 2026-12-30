@@ -151,7 +151,7 @@ def main() -> None:
     write_png("public/favicon.png", 32, render(32, maskable=False))
     write_png("public/badge-96.png", 96, render_badge(96))
 
-    for size in (16, 32, 128):
+    for size in (16, 32, 48, 128):
         write_png(
             f"extension/icons/icon-{size}.png", size, render(size, maskable=False)
         )

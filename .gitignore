@@ -45,3 +45,6 @@ DEPLOYMENT.local.md
 # End-to-end tests (tests/e2e/run.sh)
 /tests/e2e/node_modules/
 /tests/e2e/test-results/
+
+# Packed browser extension (scripts/pack-extension.sh)
+/rightread-extension-*.zip

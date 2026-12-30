@@ -2,9 +2,8 @@
   "manifest_version": 3,
   "name": "rightread",
   "version": "0.1.0",
-  "description": "Save the current page to rightread.",
+  "description": "Save the current page or a link to your own rightread server, a self-hosted read-later app.",
   "permissions": ["activeTab", "contextMenus", "storage", "notifications"],
-  "host_permissions": ["http://localhost/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"
   },
@@ -13,6 +12,7 @@
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
     }
   },

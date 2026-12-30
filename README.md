@@ -163,6 +163,9 @@ use a Shortcut that POSTs to `/api/capture`.)
 **Extension.** Load `extension/` unpacked in Edge or Chrome, create a capture
 token in Settings, and paste it plus the server address into the extension
 options. Then use the toolbar button, `Ctrl+Shift+S`, or right-click → Save.
+The extension asks for no access to the sites you visit: it learns a page's
+address only when you press one of those three. `scripts/pack-extension.sh`
+packs the folder into the zip the Chrome Web Store and Edge Add-ons take.
 
 **Anything else.**
 
@@ -172,6 +175,27 @@ curl -X POST https://your-host/api/capture \
   -H "Content-Type: application/json" \
   -d '{"url":"https://example.com/article"}'
 ```
+
+### Extension privacy
+
+The extension works only with a rightread server that you run or have an
+account on. It has no server of its own, and its author receives nothing.
+
+- **What it sends.** When you press the toolbar button, the shortcut or the
+  right-click item, it sends the address of that page or link, with your
+  capture token, to the server address you typed in its options. It sends
+  nothing at any other time and nothing to anyone else. Saving the options
+  sends one empty request to the same server to check the token.
+- **What it keeps.** The server address and the capture token, in the
+  browser's extension storage. If browser sync is on, the browser copies them
+  to your other signed-in browsers.
+- **What it does not do.** It does not read page content, record browsing
+  history, show adverts, use analytics or load code from anywhere.
+- **Removing it.** Uninstalling removes the extension and its settings from that
+  browser. To end its access, revoke the token under
+  Settings → Capture tokens on the server.
+
+What the server does with a saved link is the rest of this README.
 
 ## Under the hood
 
@@ -299,6 +323,7 @@ npm run build          # production build
 npm test               # the full suite
 tests/e2e/run.sh       # the built app in a real browser (Docker; see tests/e2e/README.md)
 node scripts/vapid-keys.mjs  # a key pair for phone notifications
+scripts/pack-extension.sh    # zip of extension/ for the browser stores
 npm run db:backup      # timestamped SQLite backup
 npm run db:merge       # additive merge between two databases
 npm run search:backfill  # index existing items

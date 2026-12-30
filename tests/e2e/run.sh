@@ -120,7 +120,7 @@ seed_session "$SESSION_TOKEN"
 say "Running the tests in Chromium, as a phone"
 set +e
 docker run --rm --network "container:$APP" --ipc=host \
-  -v "$HERE":/e2e:ro -v "$OUT":/out -w /e2e \
+  -v "$HERE":/e2e:ro -v "$HERE/../../extension":/extension:ro -v "$OUT":/out -w /e2e \
   -e E2E_SESSION_TOKEN="$SESSION_TOKEN" -e E2E_OUT=/out -e CI=1 \
   "$PW_IMAGE" npx playwright test "$@"
 STATUS=$?
