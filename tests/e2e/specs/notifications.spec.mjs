@@ -12,7 +12,7 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { workerInControl } from "./support.mjs";
+import { SIGNED_OUT, workerInControl } from "./support.mjs";
 
 const groupShares = (page) => page.getByRole("switch", { name: "Group shares" });
 const device = (page) => page.getByRole("switch", { name: "Notifications on this device" });
@@ -62,6 +62,76 @@ test("switching on with no push service to reach says so and stays off", async (
     return Boolean(await reg?.pushManager.getSubscription());
   });
   expect(stored).toBe(false);
+});
+
+test("the reading nudge starts off, and its time is chosen and kept", async ({ page }) => {
+  const nudge = page.getByRole("switch", { name: "Reading nudge" });
+  const often = page.getByLabel("How often");
+  const day = page.getByLabel("Day of the week");
+  const time = page.getByLabel("Time", { exact: true });
+
+  await page.goto("/settings");
+  await expect(nudge).toHaveAttribute("aria-checked", "false");
+  await expect(often).toHaveCount(0);
+
+  // On: weekly, Sunday, 09:00 until the reader says otherwise.
+  await nudge.click();
+  await expect(nudge).toHaveAttribute("aria-checked", "true");
+  await expect(often).toHaveValue("weekly");
+  await expect(day).toHaveValue("0");
+  await expect(time).toHaveValue("09:00");
+
+  await day.selectOption({ label: "Thursday" });
+  await expect(day).toHaveValue("4");
+  await time.fill("07:30");
+  await expect(time).toHaveValue("07:30");
+  await expect(page.locator('p[role="alert"]')).toHaveCount(0);
+  await page.reload();
+  await expect(nudge).toHaveAttribute("aria-checked", "true");
+  await expect(often).toHaveValue("weekly");
+  await expect(day).toHaveValue("4");
+  await expect(time).toHaveValue("07:30");
+
+  // Daily has no day of the week.
+  await often.selectOption("daily");
+  await expect(day).toHaveCount(0);
+  await page.reload();
+  await expect(often).toHaveValue("daily");
+  await expect(time).toHaveValue("07:30");
+  await expect(day).toHaveCount(0);
+
+  // Off again: the controls go, and the choice is kept for next time.
+  await nudge.click();
+  await expect(nudge).toHaveAttribute("aria-checked", "false");
+  await expect(often).toHaveCount(0);
+  await page.reload();
+  await expect(nudge).toHaveAttribute("aria-checked", "false");
+});
+
+test("the nudge's time is refused when it is not a real time or zone, and needs a session", async ({ page, playwright }) => {
+  const good = { frequency: "weekly", weekday: 0, minuteOfDay: 540, timeZone: "Europe/London" };
+  for (const bad of [
+    { ...good, timeZone: "Mars/Olympus" },
+    { ...good, minuteOfDay: 1440 },
+    { ...good, weekday: 7 },
+    { ...good, frequency: "hourly" },
+    {},
+  ]) {
+    const res = await page.request.put("/api/push/nudge", { data: bad });
+    expect(res.status(), JSON.stringify(bad)).toBe(400);
+  }
+  expect((await page.request.put("/api/push/nudge", { data: good })).status()).toBe(200);
+  // A tap report for a record that is not there is accepted and changes nothing.
+  expect((await page.request.post("/api/push/tapped", { data: { ref: "no-such-record" } })).status()).toBe(204);
+  expect((await page.request.post("/api/push/nudge/zone", { data: { timeZone: "Asia/Tokyo" } })).status()).toBe(204);
+
+  // The runner hands its signed-in cookie to a new request context too, so
+  // being signed out has to be asked for.
+  const signedOut = await playwright.request.newContext({ baseURL: "http://127.0.0.1:3000", storageState: SIGNED_OUT });
+  expect((await signedOut.put("/api/push/nudge", { data: good })).status()).toBe(401);
+  expect((await signedOut.post("/api/push/tapped", { data: { ref: "x" } })).status()).toBe(401);
+  expect((await signedOut.post("/api/push/nudge/zone", { data: { timeZone: "Asia/Tokyo" } })).status()).toBe(401);
+  await signedOut.dispose();
 });
 
 test("the page never holds the private key or asks permission on load", async ({ page }) => {

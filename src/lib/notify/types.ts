@@ -33,6 +33,13 @@ export const NOTIFICATION_TYPES = [
     description: "When a summary you asked for is ready.",
     defaultOn: true,
   },
+  {
+    id: "reading_nudge",
+    label: "Reading nudge",
+    description: "A reminder of what you saved and have not read, at a time you choose.",
+    // A reminder nobody asked for is a nag: this one starts off.
+    defaultOn: false,
+  },
 ] as const satisfies readonly NotificationType[];
 
 export type NotificationTypeId = (typeof NOTIFICATION_TYPES)[number]["id"];

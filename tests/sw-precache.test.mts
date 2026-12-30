@@ -70,6 +70,9 @@ function loadWorker(responses: Record<string, Opts> = {}) {
   const fetched: string[] = [];
   /** Every notification the worker showed, as (title, options). */
   const shown: { title: string; options: Record<string, unknown> }[] = [];
+  /** Every Request the worker built, and every window it opened. */
+  const requests: { url: string; method: string; credentials: string; body: string }[] = [];
+  const opened: string[] = [];
   const cacheStore = makeCaches();
   // Flipped mid-test to model the actual scenario: precache while there is a
   // network, then read with none at all.
@@ -143,7 +146,13 @@ function loadWorker(responses: Record<string, Opts> = {}) {
       },
       location: { origin: ORIGIN },
       skipWaiting: () => {},
-      clients: { claim: () => {} },
+      clients: {
+        claim: () => {},
+        matchAll: async () => [],
+        openWindow: async (url: string) => {
+          opened.push(url);
+        },
+      },
       registration: {
         showNotification: async (title: string, options: Record<string, unknown>) => {
           shown.push({ title, options });
@@ -153,6 +162,14 @@ function loadWorker(responses: Record<string, Opts> = {}) {
     caches: cacheStore,
     fetch: fetchStub,
     Response: ResponseStub,
+    // Only what the worker reads back: where, how, and what it carried.
+    Request: class {
+      url: string;
+      constructor(url: string, init: { method?: string; credentials?: string; body?: string } = {}) {
+        this.url = url;
+        requests.push({ url, method: init.method ?? "GET", credentials: init.credentials ?? "", body: init.body ?? "" });
+      }
+    },
     URL,
     Set,
     Map,
@@ -183,7 +200,7 @@ function loadWorker(responses: Record<string, Opts> = {}) {
 
   const context = createContext(sandbox);
   runInContext(readFileSync("public/sw.js", "utf8"), context);
-  return { listeners, fetched, cacheStore, net, mkResponse, shown };
+  return { listeners, fetched, cacheStore, net, mkResponse, shown, requests, opened };
 }
 
 /** Fires a lifecycle listener (install/activate) and awaits its waitUntil. */
@@ -786,6 +803,53 @@ function documentsOf(cacheStore: ReturnType<typeof makeCaches>) {
 
   const empty = await push(null);
   check("push: no payload at all uses the same badge", empty?.options.badge === "/badge-96.png" && shown.length === 3);
+
+  // A tap is reported only for a notification that asked for it (a reference
+  // in its payload), and the report never holds up or prevents the window.
+  {
+    const w = loadWorker();
+    const show = async (payload: Record<string, unknown>) => {
+      const pending: Promise<unknown>[] = [];
+      w.listeners.push({ data: { json: () => payload }, waitUntil: (p: Promise<unknown>) => pending.push(p) });
+      await Promise.all(pending);
+      return w.shown[w.shown.length - 1].options.data as { path: string; ref: string | null };
+    };
+    const tap = async (data: unknown) => {
+      const pending: Promise<unknown>[] = [];
+      w.listeners.notificationclick({
+        notification: { close: () => {}, data },
+        waitUntil: (p: Promise<unknown>) => pending.push(p),
+      });
+      await Promise.all(pending);
+    };
+    const base = { v: 1, type: "reading_nudge", title: "2 saved and unread · 14 min", body: "b", path: "/", tag: "reading-nudge" };
+
+    const withRef = await show({ ...base, ref: "cm5abc_DEF-1" });
+    check("tap: the notification keeps the reference it was sent", withRef.ref === "cm5abc_DEF-1" && withRef.path === "/");
+    const badRef = await show({ ...base, ref: "https://evil.example/x" });
+    const noRef = await show(base);
+    check("tap: a malformed reference is dropped, and none means none", badRef.ref === null && noRef.ref === null);
+
+    await tap(withRef);
+    check(
+      "tap: tapping it tells the server once, with the reference and the session cookie",
+      w.requests.length === 1 &&
+        w.requests[0].url === "/api/push/tapped" &&
+        w.requests[0].method === "POST" &&
+        w.requests[0].credentials === "same-origin" &&
+        w.requests[0].body === JSON.stringify({ ref: "cm5abc_DEF-1" }) &&
+        w.fetched.includes("/api/push/tapped"),
+      JSON.stringify(w.requests)
+    );
+    check("tap: and opens the page", w.opened.length === 1 && w.opened[0] === `${ORIGIN}/`, JSON.stringify(w.opened));
+
+    await tap(noRef);
+    check("tap: a notification with no reference tells nobody", w.requests.length === 1 && w.opened.length === 2);
+
+    w.net.offline = true;
+    await tap(withRef);
+    check("tap: with no network the page still opens and nothing is thrown", w.opened.length === 3);
+  }
 
   // The image itself: 96 by 96, white, and mostly see-through.
   const png = readFileSync("public/badge-96.png");

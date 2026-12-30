@@ -166,9 +166,17 @@ summary gets one when it is ready. Each kind has its own switch in Settings.
 - A device is removed when the push service says its subscription is gone
   (404/410), when the user switches it off, and when they sign out.
 - Each batch logs one line, `[notify] type=… recipients=… sent=… failed=… pruned=…`,
-  where `type` is `group_share` or `summary_ready`.
+  where `type` is `group_share`, `summary_ready` or `reading_nudge`.
   No titles, addresses or endpoints are logged. `sent` means the push service
   accepted the message, not that the phone showed it.
+- The reading nudge is checked every five minutes. A run that found something
+  due logs `[nudge] due=… sent=… empty=… late=… failed=… off=… errors=…
+  teaser_ok=… teaser_fallback=…`: `empty` had nothing unread to mention, `late`
+  was more than three hours past its time and was skipped, `failed` reached no
+  device, `off` belongs to a user who has switched it off. `teaser_fallback`
+  counts nudges sent without the model's line (no key, a slow or failed call,
+  an answer that was not a short plain sentence). The line itself is never
+  logged. It uses `OPENROUTER_SUMMARY_MODEL`.
 - Check after deploy: `docker exec rightread_app_1 sh -c 'echo ${#VAPID_PUBLIC_KEY} ${#VAPID_PRIVATE_KEY}'`
   must print `87 43`.
   The key is never logged.

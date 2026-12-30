@@ -55,9 +55,9 @@ const store: PushStore = {
 const push: Channel = pushChannel({
   available: notificationsAvailable,
   store,
-  async send(target, payload) {
+  async send(target, payload, options) {
     const config = vapidConfig();
-    return config ? sendPush(target, payload, config) : "failed";
+    return config ? sendPush(target, payload, config, fetch, options) : "failed";
   },
 });
 

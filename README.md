@@ -88,6 +88,11 @@ own library on it, and anyone in the group can save one to their own queue.
 tells you when someone shares to one of your groups, or when a summary you asked
 for is ready. Each kind has its own switch.
 
+**Get nudged.** An optional reminder of what you saved and have not read: every
+day or once a week, at the time you pick, on your own clock. It says how many
+and how long they take, with one line that ties them together. It is off until
+you switch it on, and silent when there is nothing new to read.
+
 **Search two ways.** Keyword search over the full text, and semantic search that
 finds pages about what you asked even when they never use your words. The two
 show as separate labelled groups, never merged: a keyword hit is a fact, a
@@ -256,6 +261,19 @@ Mozilla, Microsoft, Apple). A message carries only what its recipient could
 already see in the app. A device is forgotten when its push service says the
 subscription is gone, when it is switched off, and at sign-out.
 
+**The reading nudge.** A five-minute timer looks for nudges that have fallen
+due. The time is stored with a time zone name, so 09:00 stays 09:00 across a
+clock change, and follows the phone when it travels. A nudge covers what was
+saved since the last one sent. Its row is moved to the next date before
+anything else happens, so a nudge is never sent twice; one that is more than
+three hours late (the server was down) is skipped, and the push service drops
+one the phone has not collected in three hours. The count and reading time are
+worked out by the app. The one line under them is written by the model from
+titles and excerpts; if the model is slow, fails or returns anything but a
+short plain sentence, the nudge goes out without it. The app also records
+when nudges were sent and tapped, and in which hours you read: times and
+counts only, used for nothing yet.
+
 ## How it works
 
 | Area | Where |
@@ -272,6 +290,7 @@ subscription is gone, when it is switched off, and at sign-out.
 | Thread summaries | `src/lib/summarize/`, `src/lib/threads/` |
 | Groups | `src/lib/groups/` |
 | Notifications | `src/lib/notify/`, the `push` handler in `public/sw.js` |
+| Reading nudge | `src/lib/nudge/` (`schedule.ts` when, `message.ts` what, `run.ts` the rules) |
 | Browser tests | `tests/e2e/` |
 
 **Ordering** uses sparse floats: a move sets the item's position to the midpoint
@@ -311,6 +330,10 @@ That page reloads itself once, when you are online and not typing.
 - Push subscriptions are capability URLs. Only addresses on the known push
   services are stored or called, they are never logged, and message contents are
   encrypted for the device.
+- With the reading nudge switched on, the titles and excerpts of the unread
+  items it covers go to OpenRouter each time one is sent (not the article
+  text). With no `OPENROUTER_API_KEY` nothing is sent and the nudge is the
+  plain count.
 - Capture tokens are stored as SHA-256 hashes; the plaintext is shown once.
 - Cookie-authenticated capture is same-origin only; cross-origin callers need a
   bearer token, which a browser never attaches automatically.

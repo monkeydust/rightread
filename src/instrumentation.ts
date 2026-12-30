@@ -1,6 +1,7 @@
 /**
  * Boot hook (Next.js instrumentation convention): starts the source poll,
- * every 15 minutes. This is the app's only scheduled work, and it lives in-process rather
+ * every 15 minutes, and the reading-nudge check, every 5. This is the app's
+ * only scheduled work, and it lives in-process rather
  * than in system cron so a deploy is still just "pull and rebuild" — nothing
  * to configure on the box.
  *
@@ -24,6 +25,12 @@ const POLL_INTERVAL_MS = 15 * 60 * 1000;
  * container should not begin by pinning the CPU.
  */
 const FIRST_POLL_DELAY_MS = 2 * 60 * 1000;
+
+/**
+ * How often the reading nudge looks for one that has fallen due. This is how
+ * close to the chosen minute a nudge arrives.
+ */
+const NUDGE_INTERVAL_MS = 5 * 60 * 1000;
 
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -57,6 +64,12 @@ export async function register() {
 
   const first = setTimeout(() => void refreshAllSources(), FIRST_POLL_DELAY_MS);
   first.unref();
+
+  // The reading nudge has a timer of its own, so a slow feed sweep cannot
+  // make it late. One indexed query when nothing is due.
+  const { sendDueNudges } = await import("@/lib/nudge");
+  const nudges = setInterval(() => void sendDueNudges().catch(() => {}), NUDGE_INTERVAL_MS);
+  nudges.unref();
 
   console.log(
     `[sources] poller started (every ${POLL_INTERVAL_MS / 60_000} min, first in ${

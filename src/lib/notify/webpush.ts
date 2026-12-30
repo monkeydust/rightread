@@ -243,7 +243,13 @@ export type PushFetch = (input: string, init: RequestInit) => Promise<Response>;
 export const PUSH_TIMEOUT_MS = 10_000;
 
 /** How long the push service keeps a message for a phone that is off. */
-const TTL_SECONDS = 24 * 60 * 60;
+export const TTL_SECONDS = 24 * 60 * 60;
+
+/** A caller's time to live, kept whole and within what push services accept. */
+function ttlHeader(seconds: number | undefined): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return String(TTL_SECONDS);
+  return String(Math.min(TTL_SECONDS, Math.max(0, Math.floor(seconds))));
+}
 
 /**
  * Sends one message to one device. Never throws.
@@ -256,7 +262,8 @@ export async function sendPush(
   target: PushTarget,
   payload: string,
   config: VapidConfig,
-  fetchImpl: PushFetch = fetch
+  fetchImpl: PushFetch = fetch,
+  options: { ttlSeconds?: number } = {}
 ): Promise<PushOutcome> {
   if (!isPushEndpoint(target.endpoint)) return "gone";
   if (!validSubscriptionKeys(target.p256dh, target.auth)) return "gone";
@@ -271,7 +278,7 @@ export async function sendPush(
         Authorization: vapidAuthorization(target.endpoint, config),
         "Content-Encoding": "aes128gcm",
         "Content-Type": "application/octet-stream",
-        TTL: String(TTL_SECONDS),
+        TTL: ttlHeader(options.ttlSeconds),
         Urgency: "normal",
       },
       body: new Uint8Array(body),

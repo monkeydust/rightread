@@ -20,7 +20,7 @@
 // Bump on any change to styling or markup: cached article HTML references
 // hashed CSS/font URLs, and stale HTML pointing at deleted chunks renders
 // unstyled. Activation deletes every shell/asset cache not matching this.
-const VERSION = "v37";
+const VERSION = "v38";
 
 /*
  * Downloaded articles are versioned SEPARATELY, and this is the whole point.
@@ -627,7 +627,10 @@ self.addEventListener("message", (event) => {
  * ── Notifications ────────────────────────────────────────────────
  *
  * Web Push. The server (src/lib/notify) sends a small encrypted JSON message:
- *   { v: 1, type, title, body, path, tag }
+ *   { v: 1, type, title, body, path, tag, ref? }
+ * `ref`, when present, is handed back to the server if the notification is
+ * tapped (POST /api/push/tapped), so that a tap can be counted. It names a
+ * record on the server; it is not an address and holds nothing readable.
  * Nothing here touches a cache, and the fetch rules above are unchanged.
  *
  * Chrome requires every push to end in a visible notification, and withdraws
@@ -653,6 +656,7 @@ function readNotice(event) {
       body: typeof data.body === "string" ? data.body.slice(0, 300) : "",
       path: noticePath(data.path),
       tag: typeof data.tag === "string" && data.tag ? data.tag.slice(0, 64) : "rightread",
+      ref: typeof data.ref === "string" && /^[\w-]{1,64}$/.test(data.ref) ? data.ref : null,
     };
   } catch {
     return FALLBACK_NOTICE;
@@ -672,7 +676,7 @@ self.addEventListener("push", (event) => {
       // renotify makes the replacement audible like any other.
       tag: notice.tag,
       renotify: true,
-      data: { path: notice.path },
+      data: { path: notice.path, ref: notice.ref || null },
     })
   );
 });
@@ -681,6 +685,22 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const path = noticePath(event.notification.data && event.notification.data.path);
   const target = new URL(path, self.location.origin).href;
+  const ref = event.notification.data && event.notification.data.ref;
+
+  // Say that it was tapped, if it asked to be told. Its own waitUntil, so the
+  // window below never waits for it; timedFetch, so it gives up by itself.
+  if (typeof ref === "string" && ref) {
+    event.waitUntil(
+      timedFetch(
+        new Request("/api/push/tapped", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ref }),
+        })
+      ).catch(() => {})
+    );
+  }
 
   event.waitUntil(
     (async () => {

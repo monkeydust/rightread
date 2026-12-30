@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
+import { recordReading } from "@/lib/nudge";
 
 /**
  * POST /api/items/[id]/progress  { progress: 0..1 }
@@ -28,10 +29,12 @@ export async function POST(
     return new Response(null, { status: 400 });
   }
 
-  await prisma.item.updateMany({
+  const { count } = await prisma.item.updateMany({
     where: { id, userId },
     data: { progress: Math.min(1, Math.max(0, progress)) },
   });
+  // A scroll position saved is someone reading: note the hour, nothing more.
+  if (count > 0) recordReading(userId);
 
   // sendBeacon ignores the body; 204 keeps it cheap.
   return new Response(null, { status: 204 });

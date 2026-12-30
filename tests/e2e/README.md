@@ -66,7 +66,7 @@ browser is given the matching cookie.
 | `offline.spec.mjs` | With the network off: the queue loads, an article read earlier opens, an article that was only saved opens, an unvisited page shows "You're offline". A star and a Done made offline reach the server after reconnecting. |
 | `pictures.spec.mjs` | An article's pictures reach the reader: one whose `<img>` had no `src`, one inside a lightbox button, one in a wrapper Readability deletes, one whose site refuses any request with a referrer, and the page's top picture above the text. No picture is requested with a referrer, on a fresh page, on the worker's copy, or when reached from the queue. An author avatar does not. A top picture that fails to load leaves no broken box. |
 | `worker-claim.spec.mjs` | A page that starts loading while the service worker is installing ends up controlled (the real race, four fresh installs). An uncontrolled page is reloaded once and only once in a tab; not while someone is typing; not while offline. |
-| `notifications.spec.mjs` | Settings shows the section; the Group shares switch is saved on the server; switching the device on with no push service says so and stays off; the page holds no private key and asks no permission on load. The service worker turns a push message into the right notification. |
+| `notifications.spec.mjs` | Settings shows the section; the Group shares switch is saved on the server; switching the device on with no push service says so and stays off; the page holds no private key and asks no permission on load. The service worker turns a push message into the right notification. The reading nudge starts off; switched on it offers daily or weekly, a weekday and a time, and keeps them across a reload; a time or zone that is not real is refused; its routes need a session. |
 | `extension.spec.mjs` | The browser extension, loaded unpacked into desktop Chromium, holds no site access. Its options page refuses a wrong token and accepts a real one. The toolbar button saves the page in the current tab; with no settings it opens the options page and saves nothing. |
 
 ## What a pass does not show
@@ -77,6 +77,8 @@ browser is given the matching cookie.
   "app came to the front" event by hand; they say so.
 - **"Offline" is the browser's own switch**, which fails requests at once. Aeroplane
   wi-fi that accepts a request and never answers is covered by the unit tests instead.
+- **No nudge is sent.** The tests set its time; the timer, the model's line and the
+  message are covered by `tests/nudge.test.mts` with a fake clock, model and sender.
 - **No notification is delivered.** The network is closed, so the browser cannot
   subscribe and nothing is sent to Google. The push test hands the worker a message
   directly. Subscribing, the test button and a notification arriving need a phone.

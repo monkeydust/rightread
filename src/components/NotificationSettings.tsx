@@ -2,8 +2,50 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { netFetch } from "@/lib/connectivity";
+import { NUDGE_ZONE_KEY } from "@/components/NudgeZone";
 
 type TypeRow = { id: string; label: string; description: string; enabled: boolean };
+
+/** When the reading nudge arrives. The time zone is this device's, read when saving. */
+type Nudge = { frequency: "daily" | "weekly"; weekday: number; minuteOfDay: number };
+
+const NUDGE_TYPE = "reading_nudge";
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** "09:05" from minutes after midnight, and back. */
+function clock(minuteOfDay: number): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(minuteOfDay / 60))}:${pad(minuteOfDay % 60)}`;
+}
+function minutesOf(value: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!m) return null;
+  const minutes = Number(m[1]) * 60 + Number(m[2]);
+  return minutes >= 0 && minutes <= 1439 ? minutes : null;
+}
+
+/** This device's zone name, as the nudge needs it ("Europe/London"). */
+function deviceTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+/**
+ * Remembers, on this device, the zone the nudge was last set in, so the app
+ * can tell the server when the device has moved (components/NudgeZone.tsx).
+ * Storage can be blocked; then the nudge simply keeps the zone it was set in.
+ */
+function rememberZone(zone: string | null) {
+  try {
+    if (zone) localStorage.setItem(NUDGE_ZONE_KEY, zone);
+    else localStorage.removeItem(NUDGE_ZONE_KEY);
+  } catch {
+    // Nothing to do.
+  }
+}
 
 /**
  * What this device can do about notifications, in the order the checks run.
@@ -69,6 +111,7 @@ export function NotificationSettings({
   publicKey,
   deviceHashes,
   types,
+  nudge: initialNudge,
 }: {
   /** False when the server has no VAPID keys. */
   available: boolean;
@@ -76,9 +119,11 @@ export function NotificationSettings({
   /** SHA-256 of each endpoint registered to this user; never the endpoints. */
   deviceHashes: string[];
   types: TypeRow[];
+  nudge: Nudge;
 }) {
   const [device, setDevice] = useState<DeviceState>("checking");
   const [rows, setRows] = useState(types);
+  const [nudge, setNudge] = useState(initialNudge);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
@@ -178,7 +223,23 @@ export function NotificationSettings({
     }
   }
 
+  /** Stores when the nudge arrives, in this device's time zone. */
+  async function saveNudge(next: Nudge) {
+    const timeZone = deviceTimeZone();
+    const res = await netFetch("/api/push/nudge", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...next, timeZone }),
+    });
+    if (!res.ok) throw new Error(await errorOf(res, "Could not save that time"));
+    setNudge(next);
+    rememberZone(timeZone);
+  }
+
   async function setType(id: string, enabled: boolean) {
+    // Switching the nudge on stores its time first, so it is never on with
+    // no time, or with a time worked out for a zone this device has left.
+    if (id === NUDGE_TYPE && enabled) await saveNudge(nudge);
     const res = await netFetch("/api/push/preferences", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -186,6 +247,7 @@ export function NotificationSettings({
     });
     if (!res.ok) throw new Error(await errorOf(res, "Could not save that"));
     setRows((current) => current.map((r) => (r.id === id ? { ...r, enabled } : r)));
+    if (id === NUDGE_TYPE && !enabled) rememberZone(null);
   }
 
   async function sendTest() {
@@ -243,23 +305,71 @@ export function NotificationSettings({
       </div>
 
       {rows.map((row) => (
-        <div
-          key={row.id}
-          className="flex items-center justify-between gap-3 border-b py-2"
-          style={{ borderColor: "var(--border)" }}
-        >
-          <div className="min-w-0">
-            <p className="text-sm">{row.label}</p>
-            <p className="text-[12px]" style={muted}>
-              {row.description}
-            </p>
+        <div key={row.id} className="border-b py-2" style={{ borderColor: "var(--border)" }}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm">{row.label}</p>
+              <p className="text-[12px]" style={muted}>
+                {row.description}
+              </p>
+            </div>
+            <Switch
+              label={row.label}
+              checked={row.enabled}
+              disabled={busy}
+              onChange={(next) => void run(() => setType(row.id, next))}
+            />
           </div>
-          <Switch
-            label={row.label}
-            checked={row.enabled}
-            disabled={busy}
-            onChange={(next) => void run(() => setType(row.id, next))}
-          />
+
+          {row.id === NUDGE_TYPE && row.enabled && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
+              <select
+                aria-label="How often"
+                value={nudge.frequency}
+                disabled={busy}
+                onChange={(e) =>
+                  void run(() =>
+                    saveNudge({ ...nudge, frequency: e.target.value === "daily" ? "daily" : "weekly" })
+                  )
+                }
+                className="rounded-lg border bg-transparent px-2 py-1.5"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week</option>
+              </select>
+              {nudge.frequency === "weekly" && (
+                <select
+                  aria-label="Day of the week"
+                  value={nudge.weekday}
+                  disabled={busy}
+                  onChange={(e) => void run(() => saveNudge({ ...nudge, weekday: Number(e.target.value) }))}
+                  className="rounded-lg border bg-transparent px-2 py-1.5"
+                  style={{ borderColor: "var(--border)" }}
+                >
+                  {WEEKDAYS.map((day, i) => (
+                    <option key={day} value={i}>
+                      {day}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <span style={muted}>at</span>
+              <input
+                type="time"
+                aria-label="Time"
+                value={clock(nudge.minuteOfDay)}
+                disabled={busy}
+                onChange={(e) => {
+                  const minuteOfDay = minutesOf(e.target.value);
+                  if (minuteOfDay !== null) void run(() => saveNudge({ ...nudge, minuteOfDay }));
+                }}
+                className="rounded-lg border bg-transparent px-2 py-1.5"
+                style={{ borderColor: "var(--border)" }}
+              />
+              <span style={muted}>on this device&apos;s clock</span>
+            </div>
+          )}
         </div>
       ))}
 

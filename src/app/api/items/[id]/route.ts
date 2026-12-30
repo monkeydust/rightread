@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/db";
+import { recordReading } from "@/lib/nudge";
 import { moveItem, setStarred } from "@/lib/reorder";
 import { isKind } from "@/lib/classify";
 import { runExtraction } from "@/lib/capture";
@@ -115,6 +116,7 @@ export async function PATCH(
     if (typeof body.progress === "number") {
       const progress = Math.min(1, Math.max(0, body.progress));
       await prisma.item.update({ where: { id }, data: { progress } });
+      recordReading(userId);
       return Response.json({ ok: true });
     }
 

@@ -18,7 +18,21 @@ export type Message = {
   path: string;
   /** A later message with the same tag replaces the earlier one on the device. */
   tag: string;
+  /**
+   * How long the push service keeps the message for a device that is off.
+   * Unset means the channel's default (a day). A message that is only true
+   * "now" sets it short, so it is dropped rather than delivered stale.
+   */
+  ttlSeconds?: number;
+  /**
+   * An opaque id the device hands back when the notification is tapped, so
+   * the tap can be recorded. Letters, digits, `-` and `_` only.
+   */
+  ref?: string;
 };
+
+/** What a channel is told about one send, besides the payload. */
+export type SendOptions = { ttlSeconds?: number };
 
 export type DeliveryCount = { sent: number; failed: number; pruned: number };
 
@@ -146,6 +160,7 @@ export function pushPayload(type: string, message: Message): string {
       body,
       path: safePath(message.path),
       tag: clip(message.tag, 64),
+      ...(message.ref && /^[\w-]{1,64}$/.test(message.ref) ? { ref: message.ref } : {}),
     });
   let payload = build(clip(message.body, 300));
   // Non-Latin text can be three bytes a character. Never over the record size.
@@ -279,7 +294,7 @@ export type PushStore = {
 export function pushChannel(deps: {
   available(): boolean;
   store: PushStore;
-  send(target: PushTarget, payload: string): Promise<PushOutcome>;
+  send(target: PushTarget, payload: string, options: SendOptions): Promise<PushOutcome>;
 }): Channel {
   return {
     id: "push",
@@ -290,8 +305,9 @@ export function pushChannel(deps: {
       if (targets.length === 0) return count;
 
       const payload = pushPayload(typeId, message);
+      const options: SendOptions = { ttlSeconds: message.ttlSeconds };
       const outcomes = await Promise.all(
-        targets.map((t) => deps.send(t, payload).catch((): PushOutcome => "failed"))
+        targets.map((t) => deps.send(t, payload, options).catch((): PushOutcome => "failed"))
       );
 
       const gone: string[] = [];
