@@ -244,6 +244,10 @@ Two consequences worth holding onto:
 
   (The image has no `sqlite3` command; Node's built-in SQLite does the same.)
 
+  For the reading-nudge models the statement is `DROP TABLE IF EXISTS
+  NudgeEvent; DROP TABLE IF EXISTS NudgeSchedule; DROP TABLE IF EXISTS
+  ReadingHour;` (none refers to another).
+
   Take a backup first (`npm run db:backup`) — this is the one operation here
   that genuinely destroys data.
 

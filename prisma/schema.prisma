@@ -33,6 +33,9 @@ model User {
   summaries       ItemSummary[]
   pushSubscriptions       PushSubscription[]
   notificationPreferences NotificationPreference[]
+  nudgeSchedule           NudgeSchedule?
+  nudgeEvents             NudgeEvent[]
+  readingHours            ReadingHour[]
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 }
@@ -549,4 +552,99 @@ model NotificationPreference {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, type])
+}
+
+// ─── Reading nudge ──────────────────────────────────────────
+
+/// When a user's reading nudge is next due: a reminder of what they saved and
+/// have not read, at a time they chose. One row per user who has set it up.
+///
+/// Whether the nudge is on is not stored here: it is the user's
+/// NotificationPreference for the nudge's type, like every other notification.
+/// This row only says when.
+model NudgeSchedule {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  /// daily | weekly
+  frequency   String @default("weekly")
+  /// 0 (Sunday) to 6 (Saturday). Read only when frequency is weekly.
+  weekday     Int    @default(0)
+  /// Minutes after local midnight: 540 is 09:00.
+  minuteOfDay Int    @default(540)
+  /// An IANA zone name ("Europe/London"), as the browser reported it. A name,
+  /// not an offset, so the chosen time stays the same local time across a
+  /// daylight-saving change.
+  timeZone    String @default("UTC")
+
+  /// The next moment a nudge is owed, in UTC. The sender moves this forward
+  /// first and sends only if that write changed the row, so a nudge is never
+  /// sent twice. Null until the schedule has been computed.
+  nextDueAt     DateTime?
+  /// The last nudge that was actually sent. The next one covers what was
+  /// saved since then.
+  lastSentAt    DateTime?
+  /// sent | empty | late: what the last decision was, for diagnosis.
+  lastOutcome   String?
+  lastOutcomeAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([nextDueAt])
+}
+
+/// One decision about one due nudge: sent, or skipped and why. A record of
+/// what happened, kept so that what to do with it can be decided later.
+/// Counts and times only: no titles and no addresses.
+model NudgeEvent {
+  id     String @id @default(cuid())
+  userId String
+
+  /// daily | weekly, as the schedule was when the decision was made.
+  frequency String
+  /// When the nudge was due, and when the decision was made (both UTC).
+  dueAt     DateTime
+  decidedAt DateTime @default(now())
+  /// sent | empty (nothing to mention) | late (too long after dueAt to send)
+  outcome   String
+
+  /// How many unread items the nudge covered, and their reading time.
+  itemCount Int @default(0)
+  minutes   Int @default(0)
+  /// How many devices the push service accepted the message for.
+  devices   Int @default(0)
+  /// When the notification was tapped, if it was and the device could say so.
+  tappedAt  DateTime?
+
+  /// The model-written line in the message: none (not asked for) | ok |
+  /// fallback (asked for, and the plain message was sent instead). The text
+  /// itself is not kept.
+  teaser        String  @default("none")
+  teaserModel   String?
+  teaserCostUsd Float?
+  teaserMs      Int?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, decidedAt])
+}
+
+/// When a user was reading: one row for each clock hour (UTC) in which the
+/// reader saved a scroll position, with how many times it did. A time and a
+/// count: not which article, and nothing about its content.
+model ReadingHour {
+  id     String @id @default(cuid())
+  userId String
+
+  /// The start of the hour, UTC.
+  hour   DateTime
+  /// Reading-position writes in that hour.
+  writes Int      @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, hour])
 }
