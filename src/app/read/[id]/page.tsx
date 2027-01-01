@@ -1,11 +1,11 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getItem } from "@/lib/items";
 import { hostLabel } from "@/lib/url";
 import { readingMinutes } from "@/lib/extract";
 import { ReaderControls } from "@/components/ReaderControls";
-import { ShareToGroup } from "@/components/ShareToGroup";
+import { ReaderItem, ReaderActions, ReaderBackLink } from "@/components/ReaderActions";
+import { ExternalLink } from "@/components/icons";
 import { Suspense } from "react";
 import { ArticleEndings } from "@/components/ArticleEndings";
 import { ThreadSummary } from "@/components/ThreadSummary";
@@ -54,6 +54,16 @@ export default async function ReadPage(props: PageProps<"/read/[id]">) {
   const leadImage = leadImageToShow(item);
 
   return (
+    <ReaderItem
+      item={{
+        id: item.id,
+        url: item.url,
+        title: item.title,
+        digest: item.digest,
+        status: item.status,
+        starred: item.starred,
+      }}
+    >
     <div style={{ background: "var(--paper)", minHeight: "100dvh" }}>
       <header
         className="no-print sticky top-0 z-10 backdrop-blur"
@@ -62,41 +72,38 @@ export default async function ReadPage(props: PageProps<"/read/[id]">) {
         }}
       >
         <div
-          className="mx-auto flex items-center justify-between px-4 py-2"
+          className="mx-auto flex items-center justify-between px-2 py-2 sm:px-4"
           style={{ maxWidth: "var(--reader-width, 34rem)" }}
         >
-          <Link
-            href="/"
-            className="rounded-md px-2 py-1.5 text-[13px] font-medium hover:bg-[var(--bg-subtle)]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            ← Queue
-          </Link>
-          <div className="flex items-center gap-1">
+          <ReaderBackLink />
+          <div className="flex items-center gap-0.5 sm:gap-1">
             {/* Always available, not just when extraction failed — the reader
                 strips things (video, interactive charts, comments) that you
                 sometimes need the real page for. */}
             {/* A digest has no original page and is not worth a shelf. */}
+            {/* One link, drawn as an icon on a phone, where the bar has no
+                room for the word, and as the word from there up. */}
             {!item.digest && (
-              <>
-                <a
-                  href={item.resolvedUrl ?? item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Open the original page"
-                  className="rounded-md px-2 py-1.5 text-[13px] font-medium hover:bg-[var(--bg-subtle)]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Original ↗
-                </a>
-                <ShareToGroup url={item.url} title={item.title} />
-              </>
+              <a
+                href={item.resolvedUrl ?? item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open the original page"
+                aria-label="Original"
+                className="grid h-9 min-w-9 place-items-center rounded-md text-[13px] font-medium hover:bg-[var(--bg-subtle)] sm:px-2"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <ExternalLink className="sm:hidden" />
+                <span className="hidden sm:inline">Original ↗</span>
+              </a>
             )}
+            {/* Share, star, tick, delete: the same four, drawn by the same
+                component, as on this article's row in the list. */}
+            <ReaderActions />
             <ReaderControls
               itemId={item.id}
               title={item.title}
               initialProgress={item.progress}
-              archived={item.status === "archived"}
             />
           </div>
         </div>
@@ -224,6 +231,20 @@ export default async function ReadPage(props: PageProps<"/read/[id]">) {
           />
         )}
 
+        {/* The same actions again where the reading ends and the thumb is:
+            finishing an article is when "done" is wanted. */}
+        {item.contentHtml && (
+          <div
+            className="no-print mt-10 flex justify-end pt-3"
+            style={{
+              borderTop:
+                "1px solid color-mix(in srgb, var(--paper-text) 12%, transparent)",
+            }}
+          >
+            <ReaderActions />
+          </div>
+        )}
+
         {/* Behind Suspense so the article streams first — the old panel was
             awaited inline and blocked the text behind the candidate scan. A
             null fallback means the reader simply ends until the panel lands. */}
@@ -232,5 +253,6 @@ export default async function ReadPage(props: PageProps<"/read/[id]">) {
         </Suspense>
       </article>
     </div>
+    </ReaderItem>
   );
 }

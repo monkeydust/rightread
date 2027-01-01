@@ -4,9 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { People } from "@/components/icons";
 import { Working } from "@/components/Working";
+import { netFetch, isNetworkError } from "@/lib/connectivity";
 import type { GroupSummary } from "@/lib/groups/access";
 
-type State = "idle" | "loading" | "error";
+type State = "idle" | "loading" | "error" | "offline";
+
+/** Sharing is never queued: it says so instead of failing without a reason. */
+export const SHARE_OFFLINE = "Sharing needs a connection.";
 
 /**
  * Puts the article you are reading on a group's shelf.
@@ -22,38 +26,37 @@ type State = "idle" | "loading" | "error";
  */
 export function ShareToGroup({
   url,
-  title,
-  variant = "text",
+  label,
+  anchor = "button",
   disabled = false,
 }: {
   url: string;
-  title: string;
-  /** "text" for the reader header, "icon" to sit in a row's button rail. */
-  variant?: "text" | "icon";
+  /** The button's accessible name and tooltip. */
+  label: string;
+  /**
+   * What the panel hangs from: this button, or the nearest positioned parent
+   * (a rail of buttons whose right edge is nearer the edge of the screen).
+   */
+  anchor?: "button" | "parent";
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const label = `Share “${title}” with a group`;
 
   return (
-    <div className="relative">
+    <div className={anchor === "button" ? "relative" : undefined}>
       <button
         ref={toggleRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        aria-label={variant === "icon" ? label : undefined}
+        aria-label={label}
         title={label}
         disabled={disabled}
-        className={
-          variant === "icon"
-            ? "grid h-9 w-9 place-items-center rounded-md transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-default disabled:opacity-25"
-            : "rounded-md px-2 py-1.5 text-[13px] font-medium hover:bg-[var(--bg-subtle)]"
-        }
+        className="grid h-9 w-9 place-items-center rounded-md transition-colors hover:bg-[var(--bg-subtle)] disabled:cursor-default disabled:opacity-25"
         style={{ color: "var(--text-muted)" }}
       >
-        {variant === "icon" ? <People /> : "Share"}
+        <People />
       </button>
 
       {open && (
@@ -82,14 +85,18 @@ function SharePanel({
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch("/api/groups", { cache: "no-store" });
+        // netFetch, so a network that accepts the request and never answers
+        // ends in a message and not in "Loading your groups…" for ever. The
+        // request is always tried, even when the app believes it is offline:
+        // it fails at once if so, and the belief can be out of date.
+        const response = await netFetch("/api/groups", { cache: "no-store" });
         if (!response.ok) throw new Error();
         const body = await response.json();
         if (cancelled) return;
         setGroups(body.groups ?? []);
         setState("idle");
-      } catch {
-        if (!cancelled) setState("error");
+      } catch (err) {
+        if (!cancelled) setState(isNetworkError(err) ? "offline" : "error");
       }
     })();
     return () => {
@@ -123,15 +130,15 @@ function SharePanel({
   async function share(groupId: string) {
     setBusy(groupId);
     try {
-      const response = await fetch(`/api/groups/${groupId}/shares`, {
+      const response = await netFetch(`/api/groups/${groupId}/shares`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
       if (!response.ok) throw new Error();
       setShared((s) => ({ ...s, [groupId]: true }));
-    } catch {
-      setState("error");
+    } catch (err) {
+      setState(isNetworkError(err) ? "offline" : "error");
     } finally {
       setBusy(null);
     }
@@ -143,6 +150,12 @@ function SharePanel({
       className="absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border p-1.5 shadow-lg"
       style={{ background: "var(--bg)", borderColor: "var(--border)" }}
     >
+      {state === "offline" && (
+        <p className="px-2 py-3 text-[13px]" style={{ color: "var(--text-muted)" }} role="alert">
+          {SHARE_OFFLINE}
+        </p>
+      )}
+
       {state === "loading" && (
         <p
           className="flex items-center gap-2 px-2 py-3 text-[13px]"

@@ -5,9 +5,9 @@ import { useState } from "react";
 import type { ListItem } from "@/lib/items";
 import { hostLabel } from "@/lib/url";
 import { KINDS } from "@/lib/classify/kinds";
-import { ArrowUp, ArrowDown, Star, Check, Undo, Trash } from "@/components/icons";
+import { ArrowUp, ArrowDown } from "@/components/icons";
 import { PasteCapture } from "@/components/PasteCapture";
-import { ShareToGroup } from "@/components/ShareToGroup";
+import { ItemActions, IconButton } from "@/components/ItemActions";
 import { Working } from "@/components/Working";
 
 type Props = {
@@ -39,39 +39,6 @@ function savedLabel(savedAt: Date): string {
   });
 }
 
-function IconButton({
-  label,
-  onClick,
-  disabled,
-  active,
-  danger,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  active?: boolean;
-  danger?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      className={`grid h-9 w-9 place-items-center rounded-md transition-colors
-        disabled:opacity-25 disabled:cursor-default
-        ${danger ? "hover:bg-red-500/10 hover:text-red-600" : "hover:bg-[var(--bg-subtle)]"}`}
-      style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
-    >
-      {children}
-    </button>
-  );
-}
-
 export function ItemRow({
   item,
   isFirst,
@@ -84,7 +51,6 @@ export function ItemRow({
   onDelete,
   onRetry,
 }: Props) {
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [pasting, setPasting] = useState(false);
 
   const minutes = Math.max(1, Math.round((item.wordCount ?? 0) / 200));
@@ -304,53 +270,18 @@ export function ItemRow({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5">
-        {/* Sharing starts here, from something you actually saved — the group
-            shelf has no paste box. */}
-        {!item.digest && (
-          <ShareToGroup
-            url={item.url}
-            title={item.title}
-            variant="icon"
-            disabled={busy}
-          />
-        )}
-        <IconButton
-          label={item.starred ? "Remove star" : "Star"}
-          onClick={() => onStar(item.id, !item.starred)}
-          disabled={busy}
-          active={item.starred}
-        >
-          <Star filled={item.starred} />
-        </IconButton>
-        <IconButton
-          label={archived ? "Move back to queue" : "Mark as done"}
-          onClick={() => onArchive(item.id, !archived)}
-          disabled={busy}
-        >
-          {archived ? <Undo /> : <Check />}
-        </IconButton>
-        {confirmDelete ? (
-          <button
-            type="button"
-            onClick={() => onDelete(item.id)}
-            onBlur={() => setConfirmDelete(false)}
-            autoFocus
-            className="h-9 rounded-md px-2 text-[12px] font-medium text-red-600 hover:bg-red-500/10"
-          >
-            Delete?
-          </button>
-        ) : (
-          <IconButton
-            label="Delete"
-            onClick={() => setConfirmDelete(true)}
-            disabled={busy}
-            danger
-          >
-            <Trash />
-          </IconButton>
-        )}
-      </div>
+      {/* Share, star, tick, delete: the same component the reader draws, so
+          the two cannot offer different things. Add an action in
+          lib/item-actions.ts, never here. */}
+      <ItemActions
+        item={item}
+        busy={busy}
+        onAct={(id) => {
+          if (id === "star") onStar(item.id, !item.starred);
+          else if (id === "tick") onArchive(item.id, !archived);
+          else onDelete(item.id);
+        }}
+      />
 
       {pasting && (
         <PasteCapture

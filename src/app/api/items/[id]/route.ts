@@ -8,10 +8,12 @@ import { runExtraction } from "@/lib/capture";
 import { publish } from "@/lib/events";
 
 /**
- * GET /api/items/[id] — the item's extraction state, and nothing else.
+ * GET /api/items/[id] — the item's extraction state, its star and whether it
+ * is done, and nothing else.
  *
- * For the reader (`ExtractionWatch`): a page that was rendered, or cached,
- * while extraction was pending or failed asks whether that is still so.
+ * For the reader, whose page may be a cached copy: `ExtractionWatch` asks
+ * whether a pending or failed extraction is still so, and `ReaderItem` asks
+ * what the star and the tick are now.
  */
 export async function GET(_request: NextRequest, ctx: RouteContext<"/api/items/[id]">) {
   const session = await auth();
@@ -21,11 +23,11 @@ export async function GET(_request: NextRequest, ctx: RouteContext<"/api/items/[
   const { id } = await ctx.params;
   const item = await prisma.item.findFirst({
     where: { id, userId },
-    select: { extractStatus: true },
+    select: { extractStatus: true, status: true, starred: true },
   });
   if (!item) return Response.json({ error: "Not found" }, { status: 404 });
   return Response.json(
-    { extractStatus: item.extractStatus },
+    { extractStatus: item.extractStatus, status: item.status, starred: item.starred },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

@@ -116,6 +116,18 @@ async function all(): Promise<Required<StoredOp>[]> {
   return (rows as Required<StoredOp>[]).sort((a, b) => a.id - b.id);
 }
 
+/**
+ * Everything still waiting, oldest first. Never throws: with no storage to read
+ * there is nothing pending that anyone could show.
+ */
+export async function pendingOps(): Promise<OutboxOp[]> {
+  try {
+    return await all();
+  } catch {
+    return [];
+  }
+}
+
 function requestFor(op: OutboxOp): { url: string; init: RequestInit } {
   switch (op.kind) {
     case "patch-item":

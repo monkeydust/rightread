@@ -1,9 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { netFetch, isNetworkError } from "@/lib/connectivity";
-import { enqueue } from "@/lib/outbox";
 import { CopyArticle } from "@/components/CopyArticle";
 
 type Theme = "light" | "sepia" | "dark";
@@ -12,7 +9,8 @@ const SCALES = [0.85, 0.925, 1, 1.1, 1.25, 1.45];
 const WIDTHS = ["34rem", "40rem", "48rem"];
 
 /**
- * Reader chrome: theme, text size, width, copy, and mark-as-done.
+ * Reader chrome: theme, text size, width and copy. (Share, star, tick and
+ * delete are `ReaderActions`, the same buttons a row in the list has.)
  *
  * Preferences are per-device (a phone and a desktop want different sizes), so
  * they live in localStorage and are applied to <html> by the inline script in
@@ -23,57 +21,15 @@ export function ReaderControls({
   itemId,
   title,
   initialProgress,
-  archived,
 }: {
   itemId: string;
   title: string;
   initialProgress: number;
-  archived: boolean;
 }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
-  /** Transient feedback for the Done button, which otherwise has nowhere to speak. */
-  const [note, setNote] = useState<string | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
 
   useReadingProgress(itemId, initialProgress);
-
-  /*
-   * Mark read, or send back to the queue.
-   *
-   * This had no catch and no ok check. Offline the await simply rejected, so
-   * the navigation below never ran and the button did *nothing at all* — no
-   * message, no movement — which is the worst possible response to the most
-   * natural thing to do at the end of an article you just read on a plane.
-   */
-  async function toggleArchive() {
-    setNote(null);
-    try {
-      const res = await netFetch(`/api/items/${itemId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: archived ? "unread" : "archived" }),
-      });
-      if (!res.ok) throw new Error("Could not save that");
-      router.push("/");
-      router.refresh();
-    } catch (err) {
-      if (isNetworkError(err)) {
-        // Queue it and go, exactly as if it had worked — because as far as the
-        // reader is concerned it has. Finishing an article on a plane and
-        // filing it is the whole reason to read offline.
-        await enqueue({
-          kind: "patch-item",
-          itemId,
-          body: { status: archived ? "unread" : "archived" },
-        });
-        router.push("/");
-        return;
-      }
-      // A server refusal is different: stay put rather than imply it was filed.
-      setNote("Couldn't save that");
-    }
-  }
 
   return (
     <div className="no-print flex items-center gap-1">
@@ -93,21 +49,18 @@ export function ReaderControls({
         {/* Mounted only on open, which is always after hydration — so the
             panel can read localStorage directly without an SSR mismatch. */}
         {open && (
-          <DisplayPanel onClose={() => setOpen(false)} toggleRef={toggleRef} />
+          <DisplayPanel
+            title={title}
+            onClose={() => setOpen(false)}
+            toggleRef={toggleRef}
+          />
         )}
       </div>
 
-      <CopyArticle title={title} />
-
-      <button
-        type="button"
-        onClick={() => void toggleArchive()}
-        className="rounded-md px-3 py-1.5 text-[13px] font-medium hover:bg-[var(--bg-subtle)]"
-        style={{ color: "var(--text-muted)" }}
-        title={note ?? undefined}
-      >
-        {note ?? (archived ? "Requeue" : "Done")}
-      </button>
+      {/* On a phone the bar is full, so Copy is in the panel above instead. */}
+      <div className="hidden sm:block">
+        <CopyArticle title={title} />
+      </div>
     </div>
   );
 }
@@ -118,9 +71,11 @@ function readIndex(key: string, max: number, fallback: number): number {
 }
 
 function DisplayPanel({
+  title,
   onClose,
   toggleRef,
 }: {
+  title: string;
   onClose: () => void;
   toggleRef: React.RefObject<HTMLButtonElement | null>;
 }) {
@@ -244,6 +199,12 @@ function DisplayPanel({
           ))}
         </div>
       </Row>
+
+      <div className="sm:hidden">
+        <Row label="Article text">
+          <CopyArticle title={title} />
+        </Row>
+      </div>
     </div>
   );
 }

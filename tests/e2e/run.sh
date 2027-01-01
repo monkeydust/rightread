@@ -11,6 +11,8 @@
 #   tests/e2e/run.sh -g "stale"               tests whose title matches
 #
 # Exits 0 only if every test passed. Needs Docker and nothing else on the host.
+# RR_E2E_KEEP=1 keeps the output folder after a pass too (the screenshots some
+# tests save under shots/); without it the folder is kept only on a failure.
 #
 # What it starts, and removes again whatever happens:
 #   - a Docker network of its own with NO route to the outside (--internal);
@@ -54,7 +56,10 @@ cleanup() {
   docker network rm "$NET" >/dev/null 2>&1 || true
   # The certificate key, the session token and the VAPID keys are for this run only.
   rm -rf "$WORK/tls" "$WORK/app.env"
-  if [ "$STATUS" -eq 0 ]; then
+  if [ "$STATUS" -eq 0 ] && [ -n "${RR_E2E_KEEP:-}" ]; then
+    echo
+    echo "Kept (RR_E2E_KEEP): $OUT"
+  elif [ "$STATUS" -eq 0 ]; then
     rm -rf "$WORK"
   else
     echo

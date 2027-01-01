@@ -15,7 +15,9 @@ import {
   isNetworkError,
   subscribeConnectivity,
 } from "@/lib/connectivity";
-import { enqueue, applyLocally } from "@/lib/outbox";
+import { applyLocally, pendingOps } from "@/lib/outbox";
+import { sendPatch, sendDelete, listWithPending } from "@/lib/item-actions";
+import { actionDeps } from "@/lib/item-action-deps";
 import { ItemRow } from "@/components/ItemRow";
 import { OmniBar } from "@/components/OmniBar";
 import { SearchResults, type SearchPayload } from "@/components/SearchResults";
@@ -71,16 +73,6 @@ function localSearch(items: ListItem[], term: string): SearchPayload {
     tookMs: 0,
   };
 }
-
-/**
- * Fields whose value is absolute, and so safe to queue and replay later.
- *
- * `retry` is absent on purpose: it asks the server to go and fetch a page, which
- * is the one thing that cannot be done from a queue, and replaying it an hour
- * later against an item that has since extracted would be pointless work.
- * `move` is absent because it is relative — see the note in lib/outbox.ts.
- */
-const QUEUEABLE = new Set(["starred", "status", "kind", "progress"]);
 
 export function Library({ initialItems, status, precacheIds }: Props) {
   // Callers pass key={status}, so switching tabs remounts this with the right
@@ -226,65 +218,45 @@ export function Library({ initialItems, status, precacheIds }: Props) {
     return () => clearInterval(id);
   }, [liveConnected, settling, refresh, online]);
 
+  /*
+   * Changes still waiting in the outbox, shown as done.
+   *
+   * Offline this list comes out of the cache as the server last described it,
+   * so an article deleted or ticked inside the reader a minute ago was back in
+   * it. Once, on arrival; after that every change made here is applied as it
+   * is made.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    void pendingOps().then((ops) => {
+      if (cancelled || ops.length === 0) return;
+      setItems((current) => listWithPending(current, ops, status));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [status]);
+
+  // The sending, the offline check and the queueing are lib/item-actions.ts,
+  // shared with the reader. What is here is what this list does with the answer.
   const mutate = useCallback(
     async (id: string, body: Record<string, unknown>) => {
       setBusyId(id);
       setError(null);
-
-      const queueable = Object.keys(body).every((k) => QUEUEABLE.has(k));
-
-      /**
-       * Take the change now and send it later.
-       *
-       * The row updates immediately, which is the point: a star that does
-       * nothing until you land is indistinguishable from a broken button.
-       */
-      const queueIt = async () => {
-        const op = { kind: "patch-item" as const, itemId: id, body };
-        setItems((current) => applyLocally(current, op));
-        await enqueue(op);
-      };
-
-      if (!online) {
-        if (queueable) await queueIt();
-        else
-          setError(
-            "That needs a connection — it'll work again when you're back online."
-          );
-        setBusyId(null);
-        return;
-      }
-
-      try {
-        const res = await netFetch(`/api/items/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error ?? "Something went wrong");
-        }
+      const result = await sendPatch(actionDeps, id, body);
+      if (result.outcome === "queued") {
+        // Taken now, sent later. The row updates immediately, which is the
+        // point: a star that does nothing until you land is indistinguishable
+        // from a broken button.
+        setItems((current) => applyLocally(current, result.op));
+      } else if (result.outcome === "error") {
+        setError(result.message);
+      } else {
         await refresh();
-      } catch (err) {
-        // Went offline mid-request. Same treatment as having been offline all
-        // along — the browser's own "Failed to fetch" tells a reader nothing.
-        if (isNetworkError(err) && queueable) {
-          await queueIt();
-        } else {
-          setError(
-            isNetworkError(err)
-              ? "You're offline — that one needs a connection."
-              : err instanceof Error
-                ? err.message
-                : "Something went wrong"
-          );
-        }
-      } finally {
-        setBusyId(null);
       }
+      setBusyId(null);
     },
-    [refresh, online]
+    [refresh]
   );
 
   const handleDelete = useCallback(
@@ -293,26 +265,14 @@ export function Library({ initialItems, status, precacheIds }: Props) {
       // Optimistic: deletion is the one action where waiting feels broken.
       const previous = items;
       setItems((current) => current.filter((i) => i.id !== id));
-      try {
-        if (!online) {
-          // Already removed from the list above; record it and stop.
-          await enqueue({ kind: "delete-item", itemId: id });
-          return;
-        }
-        const res = await netFetch(`/api/items/${id}`, { method: "DELETE" });
-        if (!res.ok) throw new Error("Could not delete");
-      } catch (err) {
-        if (isNetworkError(err)) {
-          await enqueue({ kind: "delete-item", itemId: id });
-          return;
-        }
+      const result = await sendDelete(actionDeps, id);
+      if (result.outcome === "error") {
         setItems(previous);
-        setError(err instanceof Error ? err.message : "Could not delete");
-      } finally {
-        setBusyId(null);
+        setError(result.message);
       }
+      setBusyId(null);
     },
-    [items, online]
+    [items]
   );
 
   /*
