@@ -82,6 +82,8 @@ RIGHTREAD_ALLOWED_EMAILS="you@example.com,someone@else.com"
 OPENROUTER_API_KEY="<openrouter key>"
 OPENROUTER_MODEL="openai/gpt-5.6-luna"
 OPENROUTER_SUMMARY_MODEL="openai/gpt-5.6-sol"   # optional; blank = OPENROUTER_MODEL
+ANTHROPIC_API_KEY=""                            # optional; blank = the reading nudge has no model line
+ANTHROPIC_NUDGE_MODEL=""                        # optional; blank = claude-haiku-5-5
 TINYFISH_API_KEY=""                             # optional; blank = no fetch fallback
 VAPID_PUBLIC_KEY=""                             # optional; blank = no phone notifications
 VAPID_PRIVATE_KEY=""                            # secret; pair of the one above
@@ -174,9 +176,15 @@ summary gets one when it is ready. Each kind has its own switch in Settings.
   teaser_ok=… teaser_fallback=…`: `empty` had nothing unread to mention, `late`
   was more than three hours past its time and was skipped, `failed` reached no
   device, `off` belongs to a user who has switched it off. `teaser_fallback`
-  counts nudges sent without the model's line (no key, a slow or failed call,
-  an answer that was not a short plain sentence). The line itself is never
-  logged. It uses `OPENROUTER_SUMMARY_MODEL`.
+  counts nudges sent without the model's line, and `teaser_why=…` (present
+  only when there was one) says why, as `code:count` pairs: `no_key`,
+  `timeout`, `network`, `http_401` (the status the API answered),
+  `stop_max_tokens` or `stop_refusal` (why the model stopped), `empty`,
+  `bad_line` (the answer was not the one field asked for),
+  `unusable` (an answer that was not a short plain sentence), `slow` (past
+  the 20-second limit). The line itself is never logged. The line is asked of
+  Anthropic's API with `ANTHROPIC_API_KEY`, once per nudge and never retried;
+  the model is `ANTHROPIC_NUDGE_MODEL`. Nothing else in the app uses that key.
 - Check after deploy: `docker exec rightread_app_1 sh -c 'echo ${#VAPID_PUBLIC_KEY} ${#VAPID_PRIVATE_KEY}'`
   must print `87 43`.
   The key is never logged.

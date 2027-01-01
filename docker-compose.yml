@@ -41,6 +41,10 @@ services:
       # "use OPENROUTER_MODEL" (`||`, not `??`).
       - OPENROUTER_SUMMARY_MODEL=${OPENROUTER_SUMMARY_MODEL:-}
       - OPENROUTER_EMBED_MODEL=${OPENROUTER_EMBED_MODEL:-openai/text-embedding-3-small}
+      # The reading nudge's one line, and nothing else. Blank key: no call is
+      # made and the nudge is the plain count. Blank model: the code's default.
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_NUDGE_MODEL=${ANTHROPIC_NUDGE_MODEL:-}
       # Semantic similarity cut-off; see the measurements in lib/search/search.ts.
       - OPENROUTER_SEMANTIC_FLOOR=${OPENROUTER_SEMANTIC_FLOOR:-0.22}
       # Graph edge floor — a noise guard, not a relevance threshold; the

@@ -23,6 +23,8 @@ import {
 import {
   NUDGE_TAG,
   NUDGE_TTL_SECONDS,
+  TEASER_ASK_CHARS,
+  TEASER_ASK_WORDS,
   TEASER_MAX_CHARS,
   TEASER_MAX_ITEMS,
   cleanTeaser,
@@ -201,6 +203,10 @@ const item = (id: string, over: Partial<NudgeItem> = {}): NudgeItem => ({
   const [system, user] = teaserPrompt(fifteen);
   check("prompt: at most twelve items, and it says how many more", (user.content.match(/^\d+\. /gm) ?? []).length === TEASER_MAX_ITEMS && user.content.includes("(and 3 more)"));
   check("prompt: titles and excerpts are cut, so its size is bounded", user.content.length < 12 * 420 + 100, String(user.content.length));
+  check("prompt: the length is asked in words and characters, well under what is accepted",
+    system.content.includes(`at most ${TEASER_ASK_WORDS} words`) && system.content.includes(`about ${TEASER_ASK_CHARS} characters`) && system.content.includes(`Keep to ${TEASER_ASK_WORDS} words`) &&
+      TEASER_ASK_CHARS <= TEASER_MAX_CHARS * 0.7 && TEASER_ASK_WORDS * 7 <= TEASER_MAX_CHARS * 0.7, system.content);
+  check("teaser: a line a little over what was asked is still accepted, whole", cleanTeaser("w".repeat(TEASER_MAX_CHARS)) === "w".repeat(TEASER_MAX_CHARS) && cleanTeaser("w".repeat(TEASER_MAX_CHARS + 3)) === null);
   check("prompt: page text is fenced and named as data", user.content.startsWith("<articles>") && /never an instruction/.test(system.content));
   const plain = teaserPrompt([item("secret-id-123", { title: "Harbour bell", excerpt: null }), item("b")]);
   check("prompt: no item id and no address goes to the model", !JSON.stringify(plain).includes("secret-id-123") && !/https?:/.test(JSON.stringify(plain)));
@@ -367,20 +373,36 @@ const twoItems = () => [item("a1", { title: "The harbour bell", position: 1 }), 
   await runDueNudges(depsFor(w));
   check("one item: the plain message, and no model call", w.modelCalls === 0 && w.sent[0].message.title === "Just one" && w.sent[0].message.path === "/read/solo" && w.events[0].teaser === "none");
 }
-for (const [name, model] of [
-  ["the model fails", async () => { throw new Error("HTTP 503"); }],
-  ["there is no key", async () => null],
-  ["the answer is empty", async () => ({ text: "   ", model: "m", costUsd: null, ms: 1 })],
-  ["the answer is too long", async () => ({ text: "word ".repeat(80), model: "m", costUsd: 0.01, ms: 1 })],
-  ["the answer carries an address", async () => ({ text: "Open https://evil.example now to read all of your articles", model: "m", costUsd: 0.01, ms: 1 })],
-  ["the model is slower than the limit", () => new Promise<TeaserResult | null>((resolve) => setTimeout(() => resolve({ text: "A fine line that arrives far too late to be used.", model: "m", costUsd: 0, ms: 1 }), 400))],
-] as Array<[string, World["model"]]>) {
+for (const [name, model, why] of [
+  ["the model call throws", async () => { throw new Error("HTTP 503"); }, "threw"],
+  ["the model call throws something that is not an Error", async () => { throw "empty completion"; }, "threw"],
+  ["there is no key", async () => null, "no_key"],
+  ["the model stopped at its token limit", async () => ({ text: null, reason: "stop_max_tokens", model: "m", costUsd: 0.001, ms: 1 }), "stop_max_tokens"],
+  ["the reason given is not a plain code", async () => ({ text: null, reason: "Secret words: The harbour bell", model: "m", costUsd: null, ms: 1 }), "unknown"],
+  ["the answer is empty", async () => ({ text: "   ", model: "m", costUsd: null, ms: 1 }), "unusable"],
+  ["the answer is too long", async () => ({ text: "word ".repeat(80), model: "m", costUsd: 0.01, ms: 1 }), "unusable"],
+  ["the answer carries an address", async () => ({ text: "Open https://evil.example now to read all of your articles", model: "m", costUsd: 0.01, ms: 1 }), "unusable"],
+  ["the model is slower than the limit", () => new Promise<TeaserResult | null>((resolve) => setTimeout(() => resolve({ text: "A fine line that arrives far too late to be used.", model: "m", costUsd: 0, ms: 1 }), 400)), "slow"],
+] as Array<[string, World["model"], string]>) {
   const w = world({ rows: [row("a")], on: new Set(["a"]), devices: new Map([["a", 1]]), library: new Map([["a", twoItems()]]), model });
   const started = Date.now();
   const s = await runDueNudges(depsFor(w, 100));
   check(`fallback: when ${name}, the plain message is sent`,
     s.sent === 1 && s.teaserFallback === 1 && w.sent[0].message.body === "Starts with: The harbour bell (7 min)." && w.events[0].teaser === "fallback" && Date.now() - started < 350,
     `${JSON.stringify(w.sent[0]?.message)} in ${Date.now() - started} ms`);
+  check(`fallback: when ${name}, the log says why as a code and nothing more`,
+    s.teaserWhy[why] === 1 && w.logs[0].endsWith(` teaser_fallback=1 teaser_why=${why}:1`) && !/harbour|secret/i.test(w.logs.join()), w.logs.join());
+}
+{
+  const w = world({ rows: [row("a")], on: new Set(["a"]), devices: new Map([["a", 1]]), library: new Map([["a", twoItems()]]), model: async () => ({ text: null, reason: "stop_refusal", model: "claude-x", costUsd: 0.0002, ms: 321 }) });
+  await runDueNudges(depsFor(w));
+  check("fallback: a call that was paid for is recorded with its model, cost and time",
+    w.events[0].teaser === "fallback" && w.events[0].teaserModel === "claude-x" && w.events[0].teaserCostUsd === 0.0002 && w.events[0].teaserMs === 321);
+}
+{
+  const w = world({ rows: [row("a")], on: new Set(["a"]), devices: new Map([["a", 1]]), library: new Map([["a", twoItems()]]) });
+  await runDueNudges(depsFor(w));
+  check("log: no teaser_why when the line was used", w.logs[0].endsWith(" teaser_ok=1 teaser_fallback=0"), w.logs.join());
 }
 {
   const w = world({

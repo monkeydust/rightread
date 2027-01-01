@@ -106,8 +106,14 @@ export function teaserMessage(plain: Message, teaser: string): Message {
 export const TEASER_MIN_ITEMS = 2;
 /** The model sees at most this many items, in nudge order. */
 export const TEASER_MAX_ITEMS = 12;
-/** What the model is asked for, and the most that is ever shown. */
-export const TEASER_ASK_CHARS = 160;
+/**
+ * What the model is asked for, well under what is accepted: asked for 160
+ * characters, a real answer came back at 203 and was refused. Models count
+ * characters badly and words well, so the ask is in words first.
+ */
+export const TEASER_ASK_WORDS = 20;
+export const TEASER_ASK_CHARS = 120;
+/** The most that is ever shown. A longer line is refused, never trimmed. */
 export const TEASER_MAX_CHARS = 200;
 const TEASER_MIN_CHARS = 20;
 
@@ -134,7 +140,9 @@ export function teaserPrompt(ordered: readonly NudgeItem[]): LLMMessage[] {
       content: [
         "You write the one line of a phone notification for a read-later app.",
         "The reader saved the articles below and has not read them yet.",
-        `Write one or two sentences, ${TEASER_ASK_CHARS} characters at most, that tie the articles together and make the reader want to open them.`,
+        `Write one sentence of at most ${TEASER_ASK_WORDS} words (about ${TEASER_ASK_CHARS} characters) that ties the articles together and makes the reader want to open them.`,
+        `Keep to ${TEASER_ASK_WORDS} words: a phone shows little more. Shorter is better. Do not try to mention every article.`,
+        "Give the finished sentence only, in the `line` field: no draft, no second version, no note about its length.",
         "Find the thread that connects them, or the contrast between them. Be specific and plain; do not flatter and do not use hype.",
         "Say only what the titles and excerpts support. Do not give a count or a reading time: the app shows those.",
         "Plain text only: no quotation marks around it, no markdown, no links, no emoji, no hashtags, no line breaks.",

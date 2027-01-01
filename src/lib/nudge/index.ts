@@ -4,8 +4,8 @@
  * A reminder of what a user saved and has not read, pushed at a time they
  * chose, daily or weekly. Off unless they switch it on (it is an ordinary
  * notification type, `reading_nudge`). The rules are in `./run.ts`,
- * `./schedule.ts` and `./message.ts`; this file only wires them to Prisma,
- * OpenRouter and the notification sender.
+ * `./schedule.ts`, `./message.ts` and `./teaser.ts`; this file only wires
+ * them to Prisma and the notification sender.
  *
  * It also keeps two small records of behaviour, for a later decision about
  * what to do with them. Nothing reads them yet:
@@ -17,17 +17,17 @@
 import { prisma } from "@/lib/db";
 import { notificationsAvailable, notifyNow } from "@/lib/notify";
 import { wantsType } from "@/lib/notify/types";
-import { LLMUnavailableError, SUMMARY_MODEL, callModel } from "@/lib/openrouter";
-import { nudgeItemsWhere, teaserPrompt, type NudgeItem } from "./message";
+import { nudgeItemsWhere, teaserPrompt } from "./message";
 import { runDueNudges, scheduleOf, type DueRow, type NudgeDeps, type RunSummary } from "./run";
 import { DEFAULT_SCHEDULE, hourOf, isTimeZone, nextDue, type Schedule } from "./schedule";
+import { askForTeaser } from "./teaser";
 
 export const NUDGE_TYPE = "reading_nudge";
 
 /** The model gets this long. A nudge waits for nothing longer. */
 export const TEASER_TIMEOUT_MS = 20_000;
-/** One attempt's own limit; `callModel` may retry a transient fault once. */
-const TEASER_CALL_TIMEOUT_MS = 9_000;
+/** The one attempt's own limit, a little inside the limit above. */
+const TEASER_CALL_TIMEOUT_MS = 18_000;
 
 /** More than a nudge could ever name; keeps one odd library from a huge read. */
 const MAX_ITEMS = 200;
@@ -103,22 +103,6 @@ export async function recordTap(userId: string, ref: unknown, at = new Date()): 
 
 // ── Sending ──────────────────────────────────────────────────────
 
-/** One model call for one nudge. Null when there is no key to call with. */
-async function askForTeaser(ordered: NudgeItem[]) {
-  if (!process.env.OPENROUTER_API_KEY) return null;
-  try {
-    const result = await callModel(teaserPrompt(ordered), {
-      maxTokens: 200,
-      timeoutMs: TEASER_CALL_TIMEOUT_MS,
-      model: SUMMARY_MODEL,
-    });
-    return { text: result.content, model: SUMMARY_MODEL, costUsd: result.costUsd, ms: result.durationMs };
-  } catch (err) {
-    if (!(err instanceof LLMUnavailableError)) throw err;
-    return null;
-  }
-}
-
 const deps: NudgeDeps = {
   now: () => new Date(),
   async due(now) {
@@ -163,7 +147,7 @@ const deps: NudgeDeps = {
       take: MAX_ITEMS,
     });
   },
-  teaser: askForTeaser,
+  teaser: (ordered) => askForTeaser(teaserPrompt(ordered), { timeoutMs: TEASER_CALL_TIMEOUT_MS }),
   teaserTimeoutMs: TEASER_TIMEOUT_MS,
   async record(event) {
     const row = await prisma.nudgeEvent.create({ data: event, select: { id: true } });

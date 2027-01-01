@@ -7,7 +7,7 @@
  *
  *   1. move `nextDueAt` forward, and go on only if that write changed the row;
  *   2. decide (switched off, too late, nothing to say);
- *   3. ask the model for a line, within a time limit;
+ *   3. ask the model for a line, once, within a time limit;
  *   4. send.
  *
  * A crash anywhere after step 1 loses that one nudge. Nothing can send it
@@ -51,8 +51,10 @@ export type Outcome = "sent" | "empty" | "late" | "failed";
 export type TeaserOutcome = "none" | "ok" | "fallback";
 
 export type TeaserResult = {
-  /** What the model returned, unchecked. */
-  text: string;
+  /** What the model returned, unchecked. Null when it returned nothing usable. */
+  text: string | null;
+  /** Why there is no text: a short code for the log. Never the model's words. */
+  reason?: string | null;
   model: string;
   costUsd: number | null;
   ms: number;
@@ -116,6 +118,8 @@ export type RunSummary = {
   errors: number;
   teaserOk: number;
   teaserFallback: number;
+  /** Why each fallback happened: reason code to count. */
+  teaserWhy: Record<string, number>;
 };
 
 /** The stored row as a schedule. A value that is not valid falls to the default. */
@@ -131,17 +135,30 @@ export function scheduleOf(row: Pick<DueRow, "frequency" | "weekday" | "minuteOf
   };
 }
 
-/** Resolves to null if the promise is slower than the limit, or rejects. */
-async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+type Settled<T> = { value: T } | { failed: "slow" | "threw" };
+
+/** The promise's value, or why there is none: slower than the limit, or it rejected. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<Settled<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), ms);
+  const limit = new Promise<Settled<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ failed: "slow" }), ms);
   });
   try {
-    return await Promise.race([promise.catch(() => null), limit]);
+    return await Promise.race([
+      promise.then(
+        (value): Settled<T> => ({ value }),
+        (): Settled<T> => ({ failed: "threw" })
+      ),
+      limit,
+    ]);
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** Only a short code of letters, digits and underscores reaches the log. */
+function safeReason(raw: unknown): string {
+  return typeof raw === "string" && /^[a-z0-9_]{1,32}$/.test(raw) ? raw : "unknown";
 }
 
 /**
@@ -151,6 +168,7 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 export async function runDueNudges(deps: NudgeDeps): Promise<RunSummary> {
   const summary: RunSummary = {
     due: 0, sent: 0, empty: 0, late: 0, failed: 0, off: 0, errors: 0, teaserOk: 0, teaserFallback: 0,
+    teaserWhy: {},
   };
   try {
     const now = deps.now();
@@ -169,12 +187,21 @@ export async function runDueNudges(deps: NudgeDeps): Promise<RunSummary> {
     deps.log(
       `[nudge] due=${summary.due} sent=${summary.sent} empty=${summary.empty} late=${summary.late} ` +
         `failed=${summary.failed} off=${summary.off} errors=${summary.errors} ` +
-        `teaser_ok=${summary.teaserOk} teaser_fallback=${summary.teaserFallback}`
+        `teaser_ok=${summary.teaserOk} teaser_fallback=${summary.teaserFallback}` +
+        why(summary.teaserWhy)
     );
   } catch (err) {
     deps.log(`[nudge] error=${err instanceof Error ? err.name : "unknown"}`);
   }
   return summary;
+}
+
+/** ` teaser_why=timeout:2,stop_max_tokens:1`, or nothing when no line was missed. */
+function why(counts: Record<string, number>): string {
+  const parts = Object.keys(counts)
+    .sort()
+    .map((code) => `${code}:${counts[code]}`);
+  return parts.length ? ` teaser_why=${parts.join(",")}` : "";
 }
 
 async function handle(deps: NudgeDeps, row: DueRow, wanted: boolean, summary: RunSummary) {
@@ -227,16 +254,28 @@ async function handle(deps: NudgeDeps, row: DueRow, wanted: boolean, summary: Ru
   // and running out of time, leaves the plain message.
   let line: string | null = null;
   if (ordered.length >= TEASER_MIN_ITEMS) {
-    const result = await within(Promise.resolve().then(() => deps.teaser(ordered)), deps.teaserTimeoutMs);
-    if (result) {
-      line = cleanTeaser(result.text);
+    const asked = await within(Promise.resolve().then(() => deps.teaser(ordered)), deps.teaserTimeoutMs);
+    let reason: string;
+    if ("failed" in asked) {
+      reason = asked.failed;
+    } else if (!asked.value) {
+      reason = "no_key";
+    } else {
+      const result = asked.value;
+      // A call that was made is recorded with its cost, usable answer or not.
       event.teaserModel = result.model;
       event.teaserCostUsd = result.costUsd;
       event.teaserMs = result.ms;
+      line = result.text === null ? null : cleanTeaser(result.text);
+      reason = result.text === null ? safeReason(result.reason) : "unusable";
     }
     event.teaser = line ? "ok" : "fallback";
-    if (line) summary.teaserOk++;
-    else summary.teaserFallback++;
+    if (line) {
+      summary.teaserOk++;
+    } else {
+      summary.teaserFallback++;
+      summary.teaserWhy[reason] = (summary.teaserWhy[reason] ?? 0) + 1;
+    }
   }
 
   // 4. Send. The decision is stored first so the notification can carry its id.

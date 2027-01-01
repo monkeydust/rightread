@@ -134,6 +134,8 @@ Stack: Next.js 16 · React 19 · Prisma + SQLite · Auth.js (magic link via Rese
 | `OPENROUTER_SUMMARY_MODEL` | Model for thread summaries. Blank means `OPENROUTER_MODEL`. |
 | `OPENROUTER_EMBED_MODEL` | Defaults to `openai/text-embedding-3-small`. Changing it invalidates stored vectors. |
 | `OPENROUTER_SEMANTIC_FLOOR` | Semantic search cut-off, 0 to 1. Defaults to `0.22`. |
+| `ANTHROPIC_API_KEY` | Optional. Anthropic key, used only for the one model-written line in the reading nudge. Blank means no call: the nudge is the plain count. |
+| `ANTHROPIC_NUDGE_MODEL` | Model for that line. Defaults to `claude-haiku-5-5`. |
 | `TINYFISH_API_KEY` | Optional. When a site refuses the server with a bot wall, the page is fetched through [TinyFish](https://docs.tinyfish.ai/fetch-api) instead, which is sent that page's URL. Blank means off: blocked saves fail and wait for a paste. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Optional. The key pair for phone notifications (Web Push). Blank means off: nothing is sent and Settings says notifications are not set up. Generate with `node scripts/vapid-keys.mjs`, once: a new pair unsubscribes every device. The private key is a secret. |
 | `VAPID_SUBJECT` | Optional. Contact shown to push services, an `https:` or `mailto:` URL. Defaults to `https://www.rightread.net`. |
@@ -268,9 +270,10 @@ saved since the last one sent. Its row is moved to the next date before
 anything else happens, so a nudge is never sent twice; one that is more than
 three hours late (the server was down) is skipped, and the push service drops
 one the phone has not collected in three hours. The count and reading time are
-worked out by the app. The one line under them is written by the model from
-titles and excerpts; if the model is slow, fails or returns anything but a
-short plain sentence, the nudge goes out without it. The app also records
+worked out by the app. The one line under them is written by a model from
+titles and excerpts (Anthropic's API, with your own `ANTHROPIC_API_KEY`); with
+no key, or if the model is slow, fails or returns anything but a short plain
+sentence, the nudge goes out without it. The app also records
 when nudges were sent and tapped, and in which hours you read: times and
 counts only, used for nothing yet.
 
@@ -330,10 +333,10 @@ That page reloads itself once, when you are online and not typing.
 - Push subscriptions are capability URLs. Only addresses on the known push
   services are stored or called, they are never logged, and message contents are
   encrypted for the device.
-- With the reading nudge switched on, the titles and excerpts of the unread
-  items it covers go to OpenRouter each time one is sent (not the article
-  text). With no `OPENROUTER_API_KEY` nothing is sent and the nudge is the
-  plain count.
+- With the reading nudge switched on and `ANTHROPIC_API_KEY` set, the titles
+  and excerpts of the unread items it covers go to Anthropic each time one is
+  sent (not the article text). With no key nothing is sent and the nudge is
+  the plain count.
 - Capture tokens are stored as SHA-256 hashes; the plaintext is shown once.
 - Cookie-authenticated capture is same-origin only; cross-origin callers need a
   bearer token, which a browser never attaches automatically.
